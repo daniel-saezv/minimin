@@ -11,6 +11,9 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      MINIMIN_MODEL_DIR: ${{ github.workspace }}/../models
     steps:
       # El repositorio usa hashes SHA-256 y actions/checkout solo sabe crear
       # repositorios SHA-1, así que clonamos a mano la rama de la PR.
@@ -18,8 +21,7 @@ jobs:
         shell: bash
         env:
           BRANCH: ${{ github.head_ref || github.ref_name }}
-          TOKEN: ${{ github.token }}
-        run: git clone --depth 1 --branch "$BRANCH" "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" .
+        run: git clone --depth 1 --branch "$BRANCH" "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git" .
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -33,10 +35,33 @@ jobs:
       - name: Tamaño del instalador y del ejecutable
         shell: pwsh
         run: |
-          Get-ChildItem src-tauri/target/release/minimin.exe, src-tauri/target/release/bundle/nsis/*.exe |
-            ForEach-Object { "{0}: {1:N1} MB" -f $_.Name, ($_.Length / 1MB) } |
-            Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          $files = @(Get-Item src-tauri/target/release/minimin.exe) + @(Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe)
+          $llama = (Get-ChildItem src-tauri/binaries/llama -File | Measure-Object -Sum Length).Sum
+          @(
+            "### Tamaños"
+            ($files | ForEach-Object { "- {0}: {1:N1} MB" -f $_.Name, ($_.Length / 1MB) })
+            ("- llama-server y bibliotecas (sin comprimir): {0:N1} MB" -f ($llama / 1MB))
+            ("- llama.cpp: " + (Get-Content src-tauri/binaries/llama/VERSION))
+          ) | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
       - uses: actions/upload-artifact@v5
         with:
           name: minimin-windows-instalador
           path: src-tauri/target/release/bundle/nsis/*.exe
+
+      # Prueba real del cerebro: descarga el modelo y hace dos preguntas
+      # con el mismo llama-server que va en el instalador.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.MINIMIN_MODEL_DIR }}
+          key: modelo-qwen3.5-0.8b-q4km
+      - name: Descargar el modelo
+        working-directory: src-tauri
+        run: cargo test model::tests::downloads -- --ignored --nocapture
+      - name: Preguntar a Coma y medir tiempos
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          export MINIMIN_LLAMA_DIR="$PWD/binaries/llama"
+          export MINIMIN_MODEL="$MINIMIN_MODEL_DIR/Qwen3.5-0.8B-Q4_K_M.gguf"
+          cargo test brain::llamacpp::tests -- --ignored --nocapture | tee cerebro.log
+          { echo '### Coma responde (CPU del runner de GitHub)'; echo '```'; grep -E '^(P:|R:|   primer|carga)' cerebro.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
