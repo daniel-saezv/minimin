@@ -4,6 +4,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Solo lectura: este workflow no publica nada ni usa secretos.
+permissions:
+  contents: read
+
 jobs:
   windows:
     runs-on: windows-latest
