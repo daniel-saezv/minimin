@@ -8,11 +8,14 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      # El repositorio usa hashes SHA-256 y checkout no encuentra los commits por
-      # hash, así que le pedimos la rama por su nombre.
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.head_ref || github.ref_name }}
+      # El repositorio usa hashes SHA-256 y actions/checkout solo sabe crear
+      # repositorios SHA-1, así que clonamos a mano la rama de la PR.
+      - name: Descargar código
+        shell: bash
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          TOKEN: ${{ github.token }}
+        run: git clone --depth 1 --branch "$BRANCH" "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" .
       - uses: actions/setup-node@v5
         with:
           node-version: 22
