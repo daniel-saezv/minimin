@@ -1,8 +1,13 @@
 //! Sensores de contexto. Cada uno es un trait con una implementación por
-//! plataforma; donde no hay implementación devuelve `None` y Coma lo ignora.
+//! plataforma; donde no hay implementación devuelve `None` (o un error
+//! amable) y Coma sigue funcionando sin ese dato.
 
+#[cfg(windows)]
+mod foreground_windows;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(windows)]
+mod ocr_windows;
 #[cfg(not(any(windows, target_os = "macos")))]
 mod other;
 #[cfg(windows)]
@@ -14,6 +19,30 @@ pub trait IdleSensor: Send + Sync {
     fn idle_seconds(&self) -> Option<u64>;
 }
 
+/// La app que la persona estaba usando (la última que no es Coma).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActiveApp {
+    /// Nombre legible: "Visual Studio Code".
+    pub name: String,
+    /// Ejecutable en minúsculas: "code.exe". Sirve para las exclusiones.
+    pub process: String,
+    /// Título de la ventana: suele decir el documento o la web.
+    pub title: String,
+    /// Ocupa toda la pantalla (presentación, vídeo, juego).
+    pub fullscreen: bool,
+}
+
+pub trait ForegroundSensor: Send + Sync {
+    fn active(&self) -> Option<ActiveApp>;
+}
+
+/// Lee el texto visible de la ventana activa. Solo se usa cuando la persona
+/// lo pide, y nunca guarda la imagen. Es lento (cientos de ms): se llama
+/// desde un hilo aparte.
+pub trait ScreenReader: Send + Sync {
+    fn read(&self) -> Result<String, String>;
+}
+
 pub fn idle_sensor() -> Box<dyn IdleSensor> {
     #[cfg(windows)]
     return Box::new(windows::WindowsIdle);
@@ -21,4 +50,31 @@ pub fn idle_sensor() -> Box<dyn IdleSensor> {
     return Box::new(macos::MacIdle);
     #[cfg(not(any(windows, target_os = "macos")))]
     return Box::new(other::Unsupported);
+}
+
+/// En Windows instala un hook del sistema: hay que llamarla desde el hilo
+/// principal, una sola vez.
+pub fn foreground_sensor() -> Box<dyn ForegroundSensor> {
+    #[cfg(windows)]
+    return Box::new(foreground_windows::WindowsForeground::install());
+    #[cfg(not(windows))]
+    return Box::new(Unavailable);
+}
+
+/// `None` si esta plataforma todavía no sabe leer la pantalla.
+pub fn screen_reader() -> Option<Box<dyn ScreenReader>> {
+    #[cfg(windows)]
+    return Some(Box::new(ocr_windows::WindowsOcr));
+    #[cfg(not(windows))]
+    return None;
+}
+
+#[cfg(not(windows))]
+struct Unavailable;
+
+#[cfg(not(windows))]
+impl ForegroundSensor for Unavailable {
+    fn active(&self) -> Option<ActiveApp> {
+        None
+    }
 }
