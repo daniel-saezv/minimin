@@ -29,7 +29,9 @@ impl ScreenReader for WindowsOcr {
         let engine = OcrEngine::TryCreateFromUserProfileLanguages()
             .map_err(|_| "Windows no tiene el reconocimiento de texto instalado para tu idioma")?;
         let max = OcrEngine::MaxImageDimension().unwrap_or(2600) as i32;
+        let t0 = std::time::Instant::now();
         let (pixels, w, h) = capture(hwnd, max)?;
+        let captured = t0.elapsed();
 
         let writer = DataWriter::new().map_err(err)?;
         writer.WriteBytes(&pixels).map_err(err)?;
@@ -38,6 +40,9 @@ impl ScreenReader for WindowsOcr {
         SoftwareBitmap::CreateCopyWithAlphaFromBuffer(&buffer, BitmapPixelFormat::Bgra8, w, h, BitmapAlphaMode::Ignore).map_err(err)?;
         let result = engine.RecognizeAsync(&bitmap).map_err(err)?.join().map_err(err)?;
 
+        if cfg!(test) {
+            println!("OCR: captura {w}x{h} en {:.2}s, total {:.2}s", captured.as_secs_f32(), t0.elapsed().as_secs_f32());
+        }
         let mut text = String::new();
         for line in result.Lines().map_err(err)? {
             text.push_str(&line.Text().map_err(err)?.to_string_lossy());
@@ -133,11 +138,21 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_secs(3));
         let hwnd = unsafe { FindWindowW(w!("Notepad"), None) }.expect("ventana del Bloc de notas");
         remember(hwnd);
-        let t0 = std::time::Instant::now();
-        let text = WindowsOcr.read();
+        // La primera lectura incluye cargar el OCR; la segunda es la habitual.
+        let mut runs = Vec::new();
+        for _ in 0..2 {
+            let t0 = std::time::Instant::now();
+            runs.push((WindowsOcr.read(), t0.elapsed()));
+        }
         let _ = child.kill();
-        let text = text.expect("OCR");
-        println!("OCR ({:.2}s): {}", t0.elapsed().as_secs_f32(), text.replace('\n', " / "));
+        let (first, second) = (&runs[0], &runs[1]);
+        let text = second.0.clone().expect("OCR");
+        println!(
+            "OCR (primera {:.2}s, siguiente {:.2}s): {}",
+            first.1.as_secs_f32(),
+            second.1.as_secs_f32(),
+            text.replace('\n', " / ")
+        );
         assert!(text.to_lowercase().contains("prueba"));
     }
 }
