@@ -1,0 +1,120 @@
+:root {
+  --ink: #23264a;
+  --paper: #ffffff;
+  --accent: #4656d8;
+  font: 15px/1.4 "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+}
+/* El bocadillo se apoya abajo a la derecha, con el pico apuntando a Coma. */
+body {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 6px 6px 18px;
+  box-sizing: border-box;
+}
+.bubble {
+  position: relative;
+  max-width: 270px;
+  min-width: 120px;
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 18px;
+  padding: 11px 14px;
+  box-shadow: 0 2px 0 rgba(35, 38, 74, 0.12);
+  border: 2px solid var(--ink);
+  animation: pop 0.22s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+.bubble::after {
+  content: "";
+  position: absolute;
+  right: 70px;
+  bottom: -11px;
+  width: 16px;
+  height: 16px;
+  background: var(--paper);
+  border-right: 2px solid var(--ink);
+  border-bottom: 2px solid var(--ink);
+  transform: rotate(45deg);
+  border-bottom-right-radius: 4px;
+}
+.bubble.leaving {
+  animation: out 0.18s ease-in forwards;
+}
+.text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 120px;
+  overflow-y: auto;
+}
+.text:empty {
+  display: none;
+}
+.buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.buttons:empty {
+  display: none;
+}
+button {
+  font: inherit;
+  font-weight: 600;
+  border: 2px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 5px 13px;
+  cursor: pointer;
+}
+button.main {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+input:focus-visible {
+  outline: none;
+  border-bottom-color: var(--accent);
+}
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ask {
+  margin: 0;
+}
+.text:not(:empty) + .buttons:empty + .ask {
+  margin-top: 8px;
+}
+input {
+  width: 230px;
+  font: inherit;
+  border: 0;
+  border-bottom: 2px solid #c9cbe0;
+  padding: 4px 2px;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+}
+.dots::after {
+  content: "…";
+  opacity: 0.6;
+}
+@keyframes pop {
+  from { transform: scale(0.85) translateY(6px); opacity: 0; }
+}
+@keyframes out {
+  to { transform: scale(0.9) translateY(4px); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bubble, .bubble.leaving { animation: none; }
+}

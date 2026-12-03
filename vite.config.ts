@@ -8,5 +8,8 @@ export default defineConfig({
     target: "es2022",
     minify: true,
     sourcemap: false,
+    rollupOptions: {
+      input: { main: "index.html", bubble: "bubble.html" },
+    },
   },
 });
