@@ -118,3 +118,26 @@ input {
 @media (prefers-reduced-motion: reduce) {
   .bubble, .bubble.leaving { animation: none; }
 }
+
+.chips {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.chips[hidden],
+.chip[hidden] {
+  display: none;
+}
+.chip {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-width: 1.5px;
+  border-color: #c9cbe0;
+  color: #5b5f86;
+}
+.chip[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}

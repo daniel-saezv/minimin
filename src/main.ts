@@ -50,7 +50,12 @@ function setMood(mood: string): void {
       wake();
       break;
     case "thinking":
+      svg.classList.remove("looking");
       svg.classList.add("thinking");
+      break;
+    case "looking":
+      wake();
+      svg.classList.add("looking");
       break;
     case "talking":
       svg.classList.remove("thinking");
@@ -62,7 +67,7 @@ function setMood(mood: string): void {
       gestures.play("wag");
       break;
     default:
-      svg.classList.remove("thinking");
+      svg.classList.remove("thinking", "looking");
   }
 }
 

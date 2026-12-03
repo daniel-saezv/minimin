@@ -61,6 +61,12 @@ jobs:
       - name: Descargar los modelos
         working-directory: src-tauri
         run: cargo test model::tests::downloads -- --ignored --nocapture
+      - name: Leer la pantalla con el OCR de Windows
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          cargo test sensors::ocr_windows::tests -- --ignored --nocapture | tee ocr.log
+          { echo '### Coma lee la pantalla'; grep -E '^OCR' ocr.log | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Preguntar a Coma y medir tiempos
         working-directory: src-tauri
         shell: bash

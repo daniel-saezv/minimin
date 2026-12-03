@@ -7,6 +7,9 @@ type Content = {
   text: string;
   buttons: { id: string; label: string }[];
   input: boolean;
+  clipboard: string | null;
+  can_look: boolean;
+  app: string | null;
   ttl_ms: number | null;
 };
 
@@ -15,6 +18,27 @@ const textEl = document.getElementById("text")!;
 const buttonsEl = document.getElementById("buttons")!;
 const form = document.getElementById("ask") as HTMLFormElement;
 const input = document.getElementById("q") as HTMLInputElement;
+const chips = document.getElementById("chips")!;
+const useClip = document.getElementById("use-clip") as HTMLButtonElement;
+const look = document.getElementById("look") as HTMLButtonElement;
+
+// Botones que se encienden y apagan: añaden contexto a la pregunta.
+for (const chip of [useClip, look]) {
+  chip.addEventListener("click", () => {
+    chip.setAttribute("aria-pressed", String(chip.getAttribute("aria-pressed") !== "true"));
+    input.focus();
+  });
+}
+const pressed = (b: HTMLButtonElement) => !b.hidden && b.getAttribute("aria-pressed") === "true";
+
+function setChips(c: Content): void {
+  useClip.hidden = !c.clipboard;
+  useClip.title = c.clipboard ? `«${c.clipboard}»` : "";
+  look.hidden = !c.can_look;
+  look.title = c.app ? `Coma lee el texto de ${c.app}. No se guarda nada.` : "Coma lee el texto de la ventana. No se guarda nada.";
+  for (const b of [useClip, look]) b.setAttribute("aria-pressed", "false");
+  chips.hidden = useClip.hidden && look.hidden;
+}
 
 let seq = 0;
 let typer: number | undefined;
@@ -76,6 +100,8 @@ function render(c: Content): void {
   form.hidden = !c.input;
   clearTimeout(closer);
   if (c.input) {
+    setChips(c);
+    input.placeholder = c.app && c.app.length <= 22 ? `¿Te ayudo con ${c.app}?` : "Pregúntame algo…";
     input.value = "";
     input.focus();
   } else if (c.ttl_ms) {
@@ -90,19 +116,25 @@ form.addEventListener("submit", async (e) => {
   busy = true;
   input.value = "";
   input.disabled = true;
-  resetText();
+  const useClipboard = pressed(useClip);
+  const lookAtScreen = pressed(look);
+  chips.hidden = true;
+  resetText(lookAtScreen ? "Déjame ver" : "");
   textEl.classList.add("dots");
 
   let answer = "";
   const onToken = new Channel<string>();
   onToken.onmessage = (t) => {
-    if (!answer) textEl.classList.remove("dots");
+    if (!answer) {
+      textEl.classList.remove("dots");
+      if (lookAtScreen) resetText();
+    }
     answer += t;
     // El bocadillo es texto plano: quitamos las marcas de Markdown que se cuelen.
     type(t.replace(/[*#]|\$\$/g, ""));
   };
   try {
-    await invoke("ask", { question, onToken });
+    await invoke("ask", { question, useClipboard, look: lookAtScreen, onToken });
   } catch (err) {
     resetText(String(err));
   }
