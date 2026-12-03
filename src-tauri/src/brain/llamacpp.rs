@@ -131,6 +131,8 @@ impl LlamaCppBrain {
             "temperature": 0.7,
             "top_p": 0.9,
             "cache_prompt": true,
+            // Un solo párrafo: corta en el primer salto doble y ahorra CPU.
+            "stop": ["\n\n"],
             // Los modelos con modo de razonamiento responden más rápido sin él.
             "chat_template_kwargs": { "enable_thinking": false },
         });

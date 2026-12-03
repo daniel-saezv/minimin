@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Versión fijada de llama.cpp. Cambiarla aquí para actualizar.
-const PINNED_TAG = process.env.LLAMA_TAG || "latest";
+const PINNED_TAG = process.env.LLAMA_TAG || "b12969";
 
 const OUT = join(import.meta.dirname, "..", "src-tauri", "binaries", "llama");
 const exe = process.platform === "win32" ? "llama-server.exe" : "llama-server";
