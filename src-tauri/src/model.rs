@@ -15,10 +15,11 @@ pub struct ModelSpec {
     pub sha256: Option<&'static str>,
 }
 
-/// Modelo de serie: Qwen3.5 0.8B instruct, Q4_K_M (~530 MB, Apache-2.0).
+/// Modelo de serie: Qwen3.5 2B instruct, Q4_K_M (Apache-2.0). El 0.8B
+/// conversaba demasiado mal; en el hito 5 se elegirá según la RAM del equipo.
 pub const DEFAULT_MODEL: ModelSpec = ModelSpec {
-    file: "Qwen3.5-0.8B-Q4_K_M.gguf",
-    url: "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf",
+    file: "Qwen3.5-2B-Q4_K_M.gguf",
+    url: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf",
     sha256: None,
 };
 
@@ -95,7 +96,20 @@ pub async fn download(
     }
     tokio::fs::rename(&part, &final_path).await.map_err(|e| e.to_string())?;
     tokio::fs::write(&marker, b"").await.map_err(|e| e.to_string())?;
+    remove_other_models(dir, spec).await;
     Ok(final_path)
+}
+
+/// Al cambiar de modelo, borra los anteriores para no dejar gigas en disco.
+async fn remove_other_models(dir: &Path, keep: &ModelSpec) {
+    let Ok(mut entries) = tokio::fs::read_dir(dir).await else { return };
+    while let Ok(Some(e)) = entries.next_entry().await {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let is_model = name.ends_with(".gguf") || name.ends_with(".gguf.ok") || name.ends_with(".gguf.part");
+        if is_model && !name.starts_with(keep.file) {
+            let _ = tokio::fs::remove_file(e.path()).await;
+        }
+    }
 }
 
 /// Descarga (o continúa) el archivo `.part`.
@@ -190,7 +204,7 @@ async fn sha256_file(path: &Path) -> Result<String, String> {
 mod tests {
     use super::*;
 
-    /// Descarga real (unos 530 MB). La ejecuta la CI y deja el modelo en
+    /// Descarga real (algo más de 1 GB). La ejecuta la CI y deja el modelo en
     /// `MINIMIN_MODEL_DIR` para la prueba del cerebro.
     #[tokio::test]
     #[ignore]

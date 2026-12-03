@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 
 use super::sse::{SseParser, ThinkFilter};
-use super::{Brain, BrainError, BoxFuture, Turn, TokenSink, SYSTEM_PROMPT};
+use super::{Brain, BrainError, BoxFuture, Turn, TokenSink, EXAMPLES, SYSTEM_PROMPT};
 
 /// Tras este tiempo sin preguntas, se apaga el motor.
 const UNLOAD_AFTER: Duration = Duration::from_secs(5 * 60);
@@ -121,6 +121,10 @@ impl LlamaCppBrain {
 
     async fn stream_reply(&self, port: u16, turns: Vec<Turn>, mut on_token: TokenSink<'_>) -> Result<(), BrainError> {
         let mut messages = vec![serde_json::json!({ "role": "system", "content": SYSTEM_PROMPT })];
+        for (user, coma) in EXAMPLES {
+            messages.push(serde_json::json!({ "role": "user", "content": user }));
+            messages.push(serde_json::json!({ "role": "assistant", "content": coma }));
+        }
         messages.extend(
             turns
                 .iter()
@@ -228,6 +232,25 @@ pub fn server_exe_in(dir: &std::path::Path) -> PathBuf {
     dir.join("llama").join(name)
 }
 
+impl LlamaCppBrain {
+    /// Memoria que usa llama-server ahora mismo (solo Windows, para la CI).
+    #[cfg(test)]
+    async fn server_ram_mb(&self) -> Option<u64> {
+        let pid = self.running.lock().await.as_ref()?.child.id();
+        if !cfg!(windows) {
+            return None;
+        }
+        // tasklist /FO CSV: "llama-server.exe","1234","Console","1","1.234.567 K"
+        let out = Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+            .output()
+            .ok()?;
+        let line = String::from_utf8_lossy(&out.stdout).into_owned();
+        let kb: String = line.rsplit("\",\"").next()?.chars().filter(|c| c.is_ascii_digit()).collect();
+        Some(kb.parse::<u64>().ok()? / 1024)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,28 +274,44 @@ mod tests {
         brain.ensure_started().await.expect("arranque");
         let load = t0.elapsed();
 
-        for question in ["Hola, ¿quién eres?", "Llevo dos horas programando, ¿qué me recomiendas?"] {
-            let t1 = Instant::now();
-            let mut first: Option<Duration> = None;
-            let mut text = String::new();
-            brain
-                .reply(
-                    vec![Turn { role: Role::User, content: question.into() }],
-                    Box::new(|t: &str| {
-                        if first.is_none() {
-                            first = Some(t1.elapsed());
-                        }
-                        text.push_str(t);
-                    }),
-                )
-                .await
-                .expect("respuesta");
-            println!(
-                "P: {question}\nR: {text}\n   primer texto: {:.2}s · total: {:.2}s",
-                first.unwrap_or_default().as_secs_f32(),
-                t1.elapsed().as_secs_f32()
-            );
-            assert!(!text.trim().is_empty());
+        // Preguntas sueltas y una conversación de dos turnos.
+        let chats: &[&[&str]] = &[
+            &["Hola, ¿quién eres?"],
+            &["Llevo dos horas programando, ¿qué me recomiendas?"],
+            &["¿Me ayudas a escribir un asunto para un correo pidiendo un día libre?"],
+            &["Hoy estoy un poco triste", "Gracias, ¿me cuentas algo para animarme?"],
+            &["¿Cuánto es 15 por 12?"],
+        ];
+        for chat in chats {
+            let mut turns = Vec::new();
+            for question in chat.iter() {
+                turns.push(Turn { role: Role::User, content: question.to_string() });
+                let t1 = Instant::now();
+                let mut first: Option<Duration> = None;
+                let mut text = String::new();
+                brain
+                    .reply(
+                        turns.clone(),
+                        Box::new(|t: &str| {
+                            if first.is_none() {
+                                first = Some(t1.elapsed());
+                            }
+                            text.push_str(t);
+                        }),
+                    )
+                    .await
+                    .expect("respuesta");
+                println!(
+                    "P: {question}\nR: {text}\n   primer texto: {:.2}s · total: {:.2}s",
+                    first.unwrap_or_default().as_secs_f32(),
+                    t1.elapsed().as_secs_f32()
+                );
+                assert!(!text.trim().is_empty());
+                turns.push(Turn { role: Role::Assistant, content: text });
+            }
+        }
+        if let Some(mb) = brain.server_ram_mb().await {
+            println!("RAM de llama-server: {mb} MB");
         }
         println!("carga del modelo: {:.2}s", load.as_secs_f32());
         brain.shutdown();
