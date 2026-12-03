@@ -25,6 +25,12 @@ pub struct Content {
     pub buttons: Vec<Button>,
     /// Muestra un campo para escribir a Coma.
     pub input: bool,
+    /// Vista previa de lo copiado, para ofrecer "Usar lo copiado".
+    pub clipboard: Option<String>,
+    /// Se puede pedir a Coma que mire la pantalla.
+    pub can_look: bool,
+    /// App que la persona estaba usando, para el texto del campo.
+    pub app: Option<String>,
     /// Se cierra solo tras este tiempo (sin botones ni campo de texto).
     pub ttl_ms: Option<u64>,
 }

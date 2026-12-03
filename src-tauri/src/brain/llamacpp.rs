@@ -254,6 +254,28 @@ mod tests {
 
     /// Prueba real: necesita `MINIMIN_LLAMA_DIR` (carpeta con llama-server)
     /// y `MINIMIN_MODEL` (ruta al .gguf). La ejecuta la CI.
+    const CONTEXT_QUESTION: &str = "¿Me lo resumes en una frase?";
+
+    /// Igual que en la app: app activa y texto copiado delante de la pregunta.
+    fn with_context(question: &str) -> String {
+        let app = crate::sensors::ActiveApp {
+            name: "Microsoft Outlook".into(),
+            process: "outlook.exe".into(),
+            title: "Re: Cambio de fecha de la entrega".into(),
+            fullscreen: false,
+        };
+        let extra = crate::context::Extra {
+            clipboard: Some(
+                "Hola equipo: el cliente nos pide adelantar la entrega del proyecto al viernes 12. \
+                 Necesitamos cerrar las pruebas el miércoles y dejar el jueves para corregir errores. \
+                 Si alguien no puede, que avise hoy. Gracias, Marta"
+                    .into(),
+            ),
+            screen: None,
+        };
+        crate::context::compose(Some(&app), &extra, question)
+    }
+
     #[tokio::test]
     #[ignore]
     async fn answers_a_short_question_quickly() {
@@ -277,11 +299,17 @@ mod tests {
             &["¿Me ayudas a escribir un asunto para un correo pidiendo un día libre?"],
             &["Hoy estoy un poco triste", "Gracias, ¿me cuentas algo para animarme?"],
             &["¿Cuánto es 15 por 12?"],
+            &[CONTEXT_QUESTION],
         ];
         for chat in chats {
             let mut turns = Vec::new();
             for question in chat.iter() {
-                turns.push(Turn { role: Role::User, content: question.to_string() });
+                let content = if *question == CONTEXT_QUESTION {
+                    with_context(question)
+                } else {
+                    question.to_string()
+                };
+                turns.push(Turn { role: Role::User, content });
                 let t1 = Instant::now();
                 let mut first: Option<Duration> = None;
                 let mut text = String::new();

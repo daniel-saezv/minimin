@@ -12,6 +12,8 @@ use crate::behavior::{self, Action, Behavior, Rules};
 use crate::brain::{Brain, BrainError, Role, Turn};
 use crate::bubble::{self, Button, Content};
 use crate::model::{self, ModelSpec};
+use crate::context::{self, Extra};
+use crate::sensors::{ForegroundSensor, ScreenReader};
 use crate::{sensors, settings, tray, PET};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -29,6 +31,11 @@ pub struct Coma {
     history: Mutex<(Vec<Turn>, Instant)>,
     model_dir: std::path::PathBuf,
     spec: &'static ModelSpec,
+    pub foreground: Box<dyn ForegroundSensor>,
+    screen: Option<Arc<dyn ScreenReader>>,
+    /// Lo copiado o leído de pantalla en esta conversación: las preguntas
+    /// siguientes ("¿y el segundo punto?") lo siguen teniendo delante.
+    extra: Mutex<Extra>,
 }
 
 /// La conversación se olvida tras un rato sin hablar.
@@ -36,7 +43,12 @@ const FORGET_AFTER: Duration = Duration::from_secs(10 * 60);
 const MAX_TURNS: usize = 6;
 
 impl Coma {
-    pub fn new(brain: Arc<dyn Brain>, model_dir: std::path::PathBuf, spec: &'static ModelSpec) -> Self {
+    pub fn new(
+        brain: Arc<dyn Brain>,
+        model_dir: std::path::PathBuf,
+        spec: &'static ModelSpec,
+        foreground: Box<dyn ForegroundSensor>,
+    ) -> Self {
         let ready = model::is_ready(&model_dir, spec);
         Self {
             paused: AtomicBool::new(false),
@@ -45,6 +57,9 @@ impl Coma {
             history: Mutex::new((Vec::new(), Instant::now())),
             model_dir,
             spec,
+            foreground,
+            screen: sensors::screen_reader().map(Arc::from),
+            extra: Mutex::new(Extra::default()),
         }
     }
 
@@ -167,7 +182,20 @@ pub async fn open_ask(app: AppHandle) {
         return;
     }
     match coma.status() {
-        ModelStatus::Ready => bubble::show(&app, Content { input: true, ..Default::default() }),
+        ModelStatus::Ready => {
+            let clip = read_clipboard();
+            let app_name = coma.foreground.active().map(|a| a.name);
+            bubble::show(
+                &app,
+                Content {
+                    input: true,
+                    clipboard: clip.as_deref().map(context::preview),
+                    can_look: coma.screen.is_some(),
+                    app: app_name,
+                    ..Default::default()
+                },
+            )
+        }
         ModelStatus::Downloading(p) => {
             bubble::say(&app, format!("Todavía estoy aprendiendo a hablar ({p}%). Te aviso cuando acabe."))
         }
@@ -180,23 +208,68 @@ pub async fn open_ask(app: AppHandle) {
     }
 }
 
+fn read_clipboard() -> Option<String> {
+    let text = arboard::Clipboard::new().ok()?.get_text().ok()?;
+    context::tidy(&text)
+}
+
 #[tauri::command]
-pub async fn ask(app: AppHandle, question: String, on_token: Channel<String>) -> Result<(), String> {
+pub async fn ask(
+    app: AppHandle,
+    question: String,
+    use_clipboard: bool,
+    look: bool,
+    on_token: Channel<String>,
+) -> Result<(), String> {
     let question = question.trim().to_string();
     if question.is_empty() {
         return Ok(());
     }
     let coma = app.state::<Coma>();
-    let turns = {
+    let active = coma.foreground.active();
+
+    // Primero lo que pide la persona: lo copiado y, si quiere, la pantalla.
+    let mut fresh = Extra::default();
+    if use_clipboard {
+        fresh.clipboard = read_clipboard();
+    }
+    if look {
+        if let Some(reader) = coma.screen.clone() {
+            pet_state(&app, "looking");
+            let read = tauri::async_runtime::spawn_blocking(move || reader.read()).await;
+            pet_state(&app, "idle");
+            match read {
+                Ok(Ok(text)) => match context::tidy(&text) {
+                    Some(t) => fresh.screen = Some(t),
+                    None => return Err("He mirado, pero no veo texto en esa ventana.".into()),
+                },
+                Ok(Err(e)) => return Err(format!("No he podido mirar tu pantalla: {e}.")),
+                Err(_) => return Err("No he podido mirar tu pantalla.".into()),
+            }
+        }
+    }
+
+    let (turns, extra) = {
         let mut h = coma.history.lock().unwrap();
+        let mut extra = coma.extra.lock().unwrap();
         if h.1.elapsed() > FORGET_AFTER {
             h.0.clear();
+            *extra = Extra::default();
         }
-        h.0.push(Turn { role: Role::User, content: question });
+        if !fresh.is_empty() {
+            *extra = fresh;
+        }
+        h.0.push(Turn { role: Role::User, content: question.clone() });
         let skip = h.0.len().saturating_sub(MAX_TURNS);
         h.0.drain(..skip);
-        h.0.clone()
+        (h.0.clone(), extra.clone())
     };
+    // El historial guarda la pregunta tal cual; el contexto solo va en la
+    // última, para no repetir el mismo texto largo en cada turno.
+    let mut turns = turns;
+    if let Some(last) = turns.last_mut() {
+        last.content = context::compose(active.as_ref(), &extra, &question);
+    }
 
     pet_state(&app, "thinking");
     let mut answer = String::new();
