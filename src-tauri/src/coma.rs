@@ -11,7 +11,7 @@ use tauri_plugin_autostart::ManagerExt;
 use crate::behavior::{self, Action, Behavior, Rules};
 use crate::brain::{Brain, BrainError, Role, Turn};
 use crate::bubble::{self, Button, Content};
-use crate::model::{self, DEFAULT_MODEL};
+use crate::model::{self, ModelSpec};
 use crate::{sensors, settings, tray, PET};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -28,6 +28,7 @@ pub struct Coma {
     pub brain: Arc<dyn Brain>,
     history: Mutex<(Vec<Turn>, Instant)>,
     model_dir: std::path::PathBuf,
+    spec: &'static ModelSpec,
 }
 
 /// La conversación se olvida tras un rato sin hablar.
@@ -35,14 +36,15 @@ const FORGET_AFTER: Duration = Duration::from_secs(10 * 60);
 const MAX_TURNS: usize = 6;
 
 impl Coma {
-    pub fn new(brain: Arc<dyn Brain>, model_dir: std::path::PathBuf) -> Self {
-        let ready = model::is_ready(&model_dir, &DEFAULT_MODEL);
+    pub fn new(brain: Arc<dyn Brain>, model_dir: std::path::PathBuf, spec: &'static ModelSpec) -> Self {
+        let ready = model::is_ready(&model_dir, spec);
         Self {
             paused: AtomicBool::new(false),
             model: Mutex::new(if ready { ModelStatus::Ready } else { ModelStatus::Missing }),
             brain,
             history: Mutex::new((Vec::new(), Instant::now())),
             model_dir,
+            spec,
         }
     }
 
@@ -112,12 +114,13 @@ pub fn start_download(app: &AppHandle) {
         *st = ModelStatus::Downloading(0);
     }
     let dir = coma.model_dir.clone();
+    let spec = coma.spec;
     let url = settings::load(app).model_url;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut last_pct = u8::MAX;
         let progress_app = app.clone();
-        let result = model::download(&dir, &DEFAULT_MODEL, url.as_deref(), |p| {
+        let result = model::download(&dir, spec, url.as_deref(), |p| {
             let pct = p.percent();
             if pct == last_pct {
                 return;

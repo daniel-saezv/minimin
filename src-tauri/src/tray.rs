@@ -1,21 +1,29 @@
 use std::sync::Mutex;
 
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
-use crate::{bubble, coma::Coma, PET};
+use crate::{bubble, coma::Coma, model, settings, PET};
 
 /// Guardamos la entrada "Pausar" para poder cambiar su texto.
 struct PauseItem(Mutex<MenuItem<Wry>>);
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let pause = MenuItem::with_id(app, "pause", "Pausar a Coma", true, None::<&str>)?;
-    // Los ajustes llegarán en un hito posterior; de momento se ven desactivados.
-    let settings = MenuItem::with_id(app, "settings", "Ajustes (pronto)", false, None::<&str>)?;
+    // Mientras comparamos modelos, se elige el cerebro desde aquí.
+    let current = model::by_id(settings::load(app).model.as_deref()).id;
+    let brains = model::MODELS
+        .iter()
+        .map(|m| CheckMenuItem::with_id(app, format!("model:{}", m.id), m.label, true, m.id == current, None::<&str>))
+        .collect::<tauri::Result<Vec<_>>>()?;
     let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
-    let separator = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&pause, &settings, &separator, &quit])?;
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let mut items: Vec<&dyn IsMenuItem<Wry>> = vec![&pause, &sep1];
+    items.extend(brains.iter().map(|b| b as &dyn IsMenuItem<Wry>));
+    items.extend([&sep2 as &dyn IsMenuItem<Wry>, &quit]);
+    let menu = Menu::with_items(app, &items)?;
 
     app.manage(PauseItem(Mutex::new(pause)));
 
@@ -26,7 +34,11 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "pause" => toggle(app),
             "quit" => app.exit(0),
-            _ => {}
+            id => {
+                if let Some(m) = id.strip_prefix("model:") {
+                    switch_model(app, m);
+                }
+            }
         })
         .on_tray_icon_event(|tray, event| {
             // Clic izquierdo en el icono: pausar o despertar a Coma.
@@ -78,4 +90,16 @@ pub fn set_tooltip(app: &AppHandle, text: &str) {
     if let Some(tray) = app.tray_by_id("coma") {
         let _ = tray.set_tooltip(Some(text));
     }
+}
+
+/// Cambia de cerebro y reinicia Coma para cargarlo. Si no está descargado,
+/// al arrancar lo descarga con su barrita de progreso.
+fn switch_model(app: &AppHandle, id: &str) {
+    let mut s = settings::load(app);
+    if model::by_id(s.model.as_deref()).id == id {
+        return;
+    }
+    s.model = Some(id.to_string());
+    settings::save(app, &s);
+    app.restart();
 }

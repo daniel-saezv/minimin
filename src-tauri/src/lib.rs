@@ -40,13 +40,14 @@ pub fn run() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             let model_dir = app.path().app_local_data_dir()?.join("models");
+            let spec = model::by_id(settings::load(app.handle()).model.as_deref());
             let brain = LlamaCppBrain::new(LlamaCppConfig {
                 server_exe: server_exe_in(&app.path().resource_dir()?),
-                model: model::model_path(&model_dir, &model::DEFAULT_MODEL),
-                context: 2048,
+                model: model::model_path(&model_dir, spec),
+                context: 4096,
                 threads: None,
             });
-            app.manage(coma::Coma::new(Arc::new(brain), model_dir));
+            app.manage(coma::Coma::new(Arc::new(brain), model_dir, spec));
 
             let pet = app
                 .get_webview_window(PET)

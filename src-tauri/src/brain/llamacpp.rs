@@ -11,14 +11,12 @@ use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 
 use super::sse::{SseParser, ThinkFilter};
-use super::{Brain, BrainError, BoxFuture, Turn, TokenSink, EXAMPLES, SYSTEM_PROMPT};
+use super::{Brain, BrainError, BoxFuture, Turn, TokenSink, SYSTEM_PROMPT};
 
 /// Tras este tiempo sin preguntas, se apaga el motor.
 const UNLOAD_AFTER: Duration = Duration::from_secs(5 * 60);
 /// Tiempo máximo para cargar el modelo al arrancar.
 const START_TIMEOUT: Duration = Duration::from_secs(90);
-/// Respuestas cortas: una o dos frases.
-const MAX_TOKENS: u32 = 160;
 
 pub struct LlamaCppConfig {
     pub server_exe: PathBuf,
@@ -121,25 +119,23 @@ impl LlamaCppBrain {
 
     async fn stream_reply(&self, port: u16, turns: Vec<Turn>, mut on_token: TokenSink<'_>) -> Result<(), BrainError> {
         let mut messages = vec![serde_json::json!({ "role": "system", "content": SYSTEM_PROMPT })];
-        for (user, coma) in EXAMPLES {
-            messages.push(serde_json::json!({ "role": "user", "content": user }));
-            messages.push(serde_json::json!({ "role": "assistant", "content": coma }));
-        }
         messages.extend(
             turns
                 .iter()
                 .map(|t| serde_json::json!({ "role": t.role.as_str(), "content": t.content })),
         );
+        // Sin tope de longitud. Muestreo recomendado por Qwen para Qwen3.5
+        // sin razonamiento (tareas generales).
         let body = serde_json::json!({
             "messages": messages,
             "stream": true,
-            "max_tokens": MAX_TOKENS,
             "temperature": 0.7,
-            "top_p": 0.9,
+            "top_p": 0.8,
+            "top_k": 20,
+            "min_p": 0.0,
+            "presence_penalty": 1.5,
             "cache_prompt": true,
-            // Un solo párrafo: corta en el primer salto doble y ahorra CPU.
-            "stop": ["\n\n"],
-            // Los modelos con modo de razonamiento responden más rápido sin él.
+            // El razonamiento haría esperar demasiado en CPU.
             "chat_template_kwargs": { "enable_thinking": false },
         });
         let resp = self
@@ -301,8 +297,10 @@ mod tests {
                     )
                     .await
                     .expect("respuesta");
+                let tokens = text.split_whitespace().count();
                 println!(
-                    "P: {question}\nR: {text}\n   primer texto: {:.2}s · total: {:.2}s",
+                    "P: {question}\nR: {}\n   primer texto: {:.2}s · total: {:.2}s · {tokens} palabras",
+                    text.trim().replace('\n', " ⏎ "),
                     first.unwrap_or_default().as_secs_f32(),
                     t1.elapsed().as_secs_f32()
                 );

@@ -10,6 +10,9 @@ pub struct Settings {
     /// Ya respondió a la bienvenida.
     #[serde(default)]
     pub onboarded: bool,
+    /// Modelo elegido en la bandeja ("0.8b" o "2b"). Sin valor, el de serie.
+    #[serde(default)]
+    pub model: Option<String>,
     /// URL de un modelo distinto al de serie (opcional).
     #[serde(default)]
     pub model_url: Option<String>,

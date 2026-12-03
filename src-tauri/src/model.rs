@@ -9,19 +9,43 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub struct ModelSpec {
+    /// Nombre corto que se guarda en los ajustes.
+    pub id: &'static str,
+    /// Cómo se ve en el menú de la bandeja.
+    pub label: &'static str,
     pub file: &'static str,
     pub url: &'static str,
     /// SHA-256 esperado. Si es `None`, se usa el que publica Hugging Face.
     pub sha256: Option<&'static str>,
 }
 
-/// Modelo de serie: Qwen3.5 2B instruct, Q4_K_M (Apache-2.0). El 0.8B
-/// conversaba demasiado mal; en el hito 5 se elegirá según la RAM del equipo.
-pub const DEFAULT_MODEL: ModelSpec = ModelSpec {
-    file: "Qwen3.5-2B-Q4_K_M.gguf",
-    url: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf",
+/// Qwen3.5 0.8B instruct, Q4_K_M (~530 MB, Apache-2.0).
+pub const SMALL: ModelSpec = ModelSpec {
+    id: "0.8b",
+    label: "Cerebro pequeño (0,8B · 0,5 GB)",
+    file: "Qwen3.5-0.8B-Q4_K_M.gguf",
+    url: "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf",
     sha256: None,
 };
+
+/// Qwen3.5 2B instruct, Q4_K_M (~1,3 GB, Apache-2.0).
+pub const MEDIUM: ModelSpec = ModelSpec {
+    id: "2b",
+    label: "Cerebro mediano (2B · 1,3 GB)",
+    file: "Qwen3.5-2B-Q4_K_M.gguf",
+    url: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf",
+    sha256: Some("aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"),
+};
+
+/// Los modelos entre los que se puede elegir desde la bandeja. Mientras
+/// comparamos, se guardan los dos en disco; en el hito 5 se elegirá según
+/// la RAM del equipo.
+pub const MODELS: [&ModelSpec; 2] = [&SMALL, &MEDIUM];
+pub const DEFAULT_MODEL: &ModelSpec = &MEDIUM;
+
+pub fn by_id(id: Option<&str>) -> &'static ModelSpec {
+    MODELS.iter().copied().find(|m| Some(m.id) == id).unwrap_or(DEFAULT_MODEL)
+}
 
 #[derive(Clone, Copy, serde::Serialize)]
 pub struct Progress {
@@ -96,20 +120,7 @@ pub async fn download(
     }
     tokio::fs::rename(&part, &final_path).await.map_err(|e| e.to_string())?;
     tokio::fs::write(&marker, b"").await.map_err(|e| e.to_string())?;
-    remove_other_models(dir, spec).await;
     Ok(final_path)
-}
-
-/// Al cambiar de modelo, borra los anteriores para no dejar gigas en disco.
-async fn remove_other_models(dir: &Path, keep: &ModelSpec) {
-    let Ok(mut entries) = tokio::fs::read_dir(dir).await else { return };
-    while let Ok(Some(e)) = entries.next_entry().await {
-        let name = e.file_name().to_string_lossy().into_owned();
-        let is_model = name.ends_with(".gguf") || name.ends_with(".gguf.ok") || name.ends_with(".gguf.part");
-        if is_model && !name.starts_with(keep.file) {
-            let _ = tokio::fs::remove_file(e.path()).await;
-        }
-    }
 }
 
 /// Descarga (o continúa) el archivo `.part`.
@@ -210,12 +221,14 @@ mod tests {
     #[ignore]
     async fn downloads_and_verifies_the_default_model() {
         let dir = PathBuf::from(std::env::var("MINIMIN_MODEL_DIR").expect("MINIMIN_MODEL_DIR"));
-        println!("sha256 publicado: {:?}", published_sha256(DEFAULT_MODEL.url).await);
-        let t0 = Instant::now();
-        let path = download(&dir, &DEFAULT_MODEL, None, |_| {}).await.expect("descarga");
-        let size = std::fs::metadata(&path).unwrap().len();
-        println!("modelo: {} ({:.0} MB) en {:.1}s", path.display(), size as f64 / 1e6, t0.elapsed().as_secs_f32());
-        assert!(is_ready(&dir, &DEFAULT_MODEL));
+        println!("sha256 publicado 0.8B: {:?}", published_sha256(SMALL.url).await);
+        for spec in MODELS {
+            let t0 = Instant::now();
+            let path = download(&dir, spec, None, |_| {}).await.expect("descarga");
+            let size = std::fs::metadata(&path).unwrap().len();
+            println!("modelo: {} ({:.0} MB) en {:.1}s", path.display(), size as f64 / 1e6, t0.elapsed().as_secs_f32());
+            assert!(is_ready(&dir, spec));
+        }
     }
 
     #[test]
