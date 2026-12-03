@@ -5,8 +5,10 @@ mod coma;
 mod context;
 mod model;
 mod placement;
+mod privacy;
 mod sensors;
 mod settings;
+mod shortcut;
 mod tray;
 
 use std::sync::Arc;
@@ -27,6 +29,7 @@ pub fn run() {
             tray::set_paused(app, false);
         }))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        .plugin(shortcut::plugin())
         .manage(bubble::BubbleState::default())
         .invoke_handler(tauri::generate_handler![
             bubble::bubble_pull,
@@ -58,6 +61,12 @@ pub fn run() {
             pet.show()?;
 
             tray::create(app.handle())?;
+            tray::refresh_privacy_item(app.handle());
+            let handle = app.handle().clone();
+            app.state::<coma::Coma>()
+                .foreground
+                .on_change(Box::new(move || coma::on_foreground_change(&handle)));
+            shortcut::register(app.handle());
             coma::start(app.handle());
             Ok(())
         })

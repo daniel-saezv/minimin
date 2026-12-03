@@ -8,13 +8,13 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_autostart::ManagerExt;
 
-use crate::behavior::{self, Action, Behavior, Rules};
+use crate::behavior::{self, Action, Behavior, Inputs, Rules};
 use crate::brain::{Brain, BrainError, Role, Turn};
 use crate::bubble::{self, Button, Content};
 use crate::model::{self, ModelSpec};
 use crate::context::{self, Extra};
-use crate::sensors::{ForegroundSensor, ScreenReader};
-use crate::{sensors, settings, tray, PET};
+use crate::sensors::{ActiveApp, ForegroundSensor, ScreenReader};
+use crate::{privacy, sensors, settings, tray, PET};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ModelStatus {
@@ -36,6 +36,10 @@ pub struct Coma {
     /// Lo copiado o leído de pantalla en esta conversación: las preguntas
     /// siguientes ("¿y el segundo punto?") lo siguen teniendo delante.
     extra: Mutex<Extra>,
+    /// "No molestar" activo hasta este momento.
+    pub dnd_until: Mutex<Option<Instant>>,
+    /// Escondida porque hay una app a pantalla completa.
+    pub hidden_for_fullscreen: AtomicBool,
 }
 
 /// La conversación se olvida tras un rato sin hablar.
@@ -60,11 +64,27 @@ impl Coma {
             foreground,
             screen: sensors::screen_reader().map(Arc::from),
             extra: Mutex::new(Extra::default()),
+            dnd_until: Mutex::new(None),
+            hidden_for_fullscreen: AtomicBool::new(false),
         }
     }
 
     fn status(&self) -> ModelStatus {
         *self.model.lock().unwrap()
+    }
+
+    /// La app activa, salvo que sea privada: entonces Coma no sabe nada de ella.
+    pub fn visible_app(&self, app: &AppHandle) -> Option<ActiveApp> {
+        let active = self.foreground.active()?;
+        (!privacy::is_private(&active, &settings::load(app).excluded_apps)).then_some(active)
+    }
+
+    pub fn dnd(&self) -> bool {
+        let mut until = self.dnd_until.lock().unwrap();
+        if until.is_some_and(|t| Instant::now() >= t) {
+            *until = None;
+        }
+        until.is_some()
     }
 }
 
@@ -174,6 +194,12 @@ pub fn start_download(app: &AppHandle) {
     });
 }
 
+/// Atajo de teclado: Coma se despierta y abre el campo para preguntarle.
+pub async fn summon(app: AppHandle) {
+    pet_state(&app, "awake");
+    open_ask(app).await;
+}
+
 /// Clic en Coma: abrir el campo para preguntarle, si ya sabe hablar.
 #[tauri::command]
 pub async fn open_ask(app: AppHandle) {
@@ -184,14 +210,14 @@ pub async fn open_ask(app: AppHandle) {
     match coma.status() {
         ModelStatus::Ready => {
             let clip = read_clipboard();
-            let app_name = coma.foreground.active().map(|a| a.name);
+            let visible = coma.visible_app(&app);
             bubble::show(
                 &app,
                 Content {
                     input: true,
                     clipboard: clip.as_deref().map(context::preview),
-                    can_look: coma.screen.is_some(),
-                    app: app_name,
+                    can_look: coma.screen.is_some() && visible.is_some(),
+                    app: visible.map(|a| a.name),
                     ..Default::default()
                 },
             )
@@ -226,7 +252,7 @@ pub async fn ask(
         return Ok(());
     }
     let coma = app.state::<Coma>();
-    let active = coma.foreground.active();
+    let active = coma.visible_app(&app);
 
     // Primero lo que pide la persona: lo copiado y, si quiere, la pantalla.
     let mut fresh = Extra::default();
@@ -234,6 +260,9 @@ pub async fn ask(
         fresh.clipboard = read_clipboard();
     }
     if look {
+        if active.is_none() {
+            return Err("Esa ventana es privada: no la miro.".into());
+        }
         if let Some(reader) = coma.screen.clone() {
             pet_state(&app, "looking");
             let read = tauri::async_runtime::spawn_blocking(move || reader.read()).await;
@@ -322,12 +351,23 @@ fn spawn_behavior(app: &AppHandle) {
             tick.tick().await;
             let coma = app.state::<Coma>();
             coma.brain.idle_tick();
+            let dnd = coma.dnd();
+            tray::set_dnd_checked(&app, dnd);
             if coma.paused.load(Ordering::Relaxed) {
                 continue;
             }
             let Some(idle) = sensor.idle_seconds() else { continue };
             let now = t0.elapsed().as_secs();
-            for action in rules.tick(now, idle) {
+            let local = chrono::Local::now();
+            let quiet = dnd || coma.hidden_for_fullscreen.load(Ordering::Relaxed) || bubble::is_busy(&app);
+            let inputs = Inputs {
+                now,
+                idle,
+                hour: chrono::Timelike::hour(&local) as u8,
+                day: local.date_naive().to_epoch_days() as i64,
+                quiet,
+            };
+            for action in rules.tick(inputs) {
                 match action {
                     Action::Sleep => {
                         if !bubble::is_busy(&app) {
@@ -335,18 +375,77 @@ fn spawn_behavior(app: &AppHandle) {
                         }
                         pet_state(&app, "sleeping");
                     }
-                    Action::Wake => {
+                    Action::Wake(greeting) => {
                         pet_state(&app, "awake");
-                        bubble::say(&app, behavior::wake_line(now));
-                    }
-                    Action::SuggestBreak => {
-                        if !bubble::is_busy(&app) {
-                            pet_state(&app, "happy");
-                            bubble::say(&app, behavior::break_line(now));
+                        if let Some(g) = greeting {
+                            bubble::say(&app, behavior::greeting_line(g, now));
                         }
                     }
+                    Action::SuggestBreak => {
+                        pet_state(&app, "happy");
+                        bubble::say(&app, behavior::break_line(now));
+                    }
+                    Action::LateNight => {
+                        pet_state(&app, "yawn");
+                        bubble::say(&app, behavior::late_line(now));
+                    }
+                    Action::Walk => walk(&app, now).await,
                 }
             }
         }
     });
+}
+
+/// Paseíto por el borde de abajo: unos pasos a un lado, sin salirse del
+/// área de trabajo. Mueve la ventana ~1,5 s a 30 fps y vuelve a estar quieta.
+async fn walk(app: &AppHandle, seed: u64) {
+    let Some(pet) = app.get_webview_window(PET) else { return };
+    if app.get_webview_window(bubble::BUBBLE).is_some() {
+        return;
+    }
+    let (Ok(pos), Ok(size), Ok(Some(monitor))) = (pet.outer_position(), pet.outer_size(), pet.current_monitor()) else {
+        return;
+    };
+    let scale = pet.scale_factor().unwrap_or(1.0);
+    let area = monitor.work_area();
+    let min_x = area.position.x;
+    let max_x = area.position.x + area.size.width as i32 - size.width as i32;
+    let step = ((60 + seed % 90) as f64 * scale) as i32;
+    // Hacia el lado con más sitio, alternando.
+    let right = if seed % 2 == 0 { pos.x + step <= max_x } else { pos.x - step < min_x };
+    let target = (if right { pos.x + step } else { pos.x - step }).clamp(min_x, max_x.max(min_x));
+    if target == pos.x {
+        return;
+    }
+    pet_state(app, if right { "walk-right" } else { "walk-left" });
+    const FRAMES: i32 = 45;
+    let mut frame = tokio::time::interval(Duration::from_millis(33));
+    for i in 1..=FRAMES {
+        frame.tick().await;
+        // Suave al arrancar y al parar.
+        let t = i as f64 / FRAMES as f64;
+        let ease = t * t * (3.0 - 2.0 * t);
+        let x = pos.x + ((target - pos.x) as f64 * ease) as i32;
+        let _ = pet.set_position(tauri::PhysicalPosition::new(x, pos.y));
+    }
+    pet_state(app, "idle");
+}
+
+/// Con una app a pantalla completa (presentación, vídeo, juego), Coma se
+/// esconde; al salir, vuelve. Lo llama el aviso de cambio de app activa.
+pub fn on_foreground_change(app: &AppHandle) {
+    let coma = app.state::<Coma>();
+    let full = coma.foreground.active().is_some_and(|a| a.fullscreen);
+    tray::refresh_privacy_item(app);
+    if coma.hidden_for_fullscreen.swap(full, Ordering::Relaxed) == full || coma.paused.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Some(pet) = app.get_webview_window(PET) {
+        if full {
+            bubble::hide(app);
+            let _ = pet.hide();
+        } else {
+            let _ = pet.show();
+        }
+    }
 }

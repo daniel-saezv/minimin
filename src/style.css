@@ -235,3 +235,42 @@ svg.looking .eyes ellipse {
   from { transform: translateX(-3px); }
   to { transform: translateX(3px); }
 }
+
+/* Cabeceo nocturno: los ojos se entornan despacio y vuelven. */
+#coma.doze .eyes {
+  animation: doze 2.2s ease-in-out;
+}
+@keyframes doze {
+  35%, 65% { transform: scaleY(0.35); }
+}
+/* Bostezo: se estira hacia arriba con los ojos cerrados. */
+#coma.yawn .body {
+  animation: yawn 1.8s ease-in-out;
+}
+#coma.yawn .eyes {
+  animation: doze 1.8s ease-in-out;
+}
+@keyframes yawn {
+  30%, 60% { transform: scale(0.94, 1.08); }
+}
+/* No molestar: ojos tranquilos, medio cerrados. */
+#coma.dnd .eyes {
+  transform: scaleY(0.45);
+  transition: transform 0.4s;
+}
+/* Paseo: da saltitos mirando hacia donde va. Solo dura lo que dura el paseo. */
+#coma.walking .float {
+  animation: step 0.36s ease-in-out infinite;
+}
+#coma.walk-left .face {
+  transform: translate(-5px, 0);
+}
+#coma.walk-right .face {
+  transform: translate(5px, 0);
+}
+@keyframes step {
+  50% { transform: translate(0, -6px) rotate(2deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #coma.walking .float { animation: none; }
+}

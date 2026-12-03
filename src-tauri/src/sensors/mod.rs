@@ -34,6 +34,9 @@ pub struct ActiveApp {
 
 pub trait ForegroundSensor: Send + Sync {
     fn active(&self) -> Option<ActiveApp>;
+    /// Avisa cada vez que cambia la app activa (en el hilo principal).
+    /// Donde el sistema no avisa, no hace nada.
+    fn on_change(&self, _f: Box<dyn Fn() + Send + Sync>) {}
 }
 
 /// Lee el texto visible de la ventana activa. Solo se usa cuando la persona
