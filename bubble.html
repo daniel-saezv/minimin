@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Coma</title>
+    <link rel="stylesheet" href="/src/bubble.css" />
+  </head>
+  <body>
+    <div class="bubble" id="bubble">
+      <p class="text" id="text" aria-live="polite"></p>
+      <div class="buttons" id="buttons"></div>
+      <form class="ask" id="ask" hidden>
+        <input id="q" type="text" maxlength="400" autocomplete="off" placeholder="Pregúntame algo…" aria-label="Pregunta para Coma" />
+      </form>
+    </div>
+    <script type="module" src="/src/bubble.ts"></script>
+  </body>
+</html>

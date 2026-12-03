@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "llama": "node scripts/fetch-llama.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0"

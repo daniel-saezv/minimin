@@ -9,6 +9,10 @@
   <body>
     <svg id="coma" viewBox="-90 -190 180 200" role="img" aria-label="Coma">
       <ellipse class="shadow" cx="0" cy="3" rx="36" ry="6" />
+      <g class="progress" hidden>
+        <rect class="track" x="-34" y="0" width="68" height="6" rx="3" />
+        <rect class="fill" x="-34" y="0" width="0" height="6" rx="3" />
+      </g>
       <g class="body">
         <g class="float">
           <g transform="translate(0 -92)">
@@ -23,10 +27,13 @@
                 <ellipse cx="-13" rx="5" ry="7" />
                 <ellipse cx="13" rx="5" ry="7" />
               </g>
+              <path class="closed" d="M-19 1 Q-13 6 -7 1 M7 1 Q13 6 19 1" />
             </g>
           </g>
         </g>
       </g>
+      <circle class="semi" cx="0" cy="-150" r="11" />
+      <g class="zz"><text x="34" y="-136">z</text><text x="48" y="-152">z</text></g>
       <g class="hearts"></g>
     </svg>
     <script type="module" src="/src/main.ts"></script>

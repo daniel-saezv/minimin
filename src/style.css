@@ -154,3 +154,62 @@ body {
     transition: none !important;
   }
 }
+
+/* Estados que llegan desde la app. Son poses quietas: sin bucles. */
+.closed {
+  display: none;
+  fill: none;
+  stroke: var(--eye);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.semi,
+.zz {
+  display: none;
+}
+.semi {
+  fill: var(--coma);
+}
+.zz text {
+  font: 600 16px "Segoe UI", system-ui, sans-serif;
+  fill: var(--coma);
+  opacity: 0.7;
+}
+#coma.sleeping .eyes {
+  display: none;
+}
+#coma.sleeping .closed,
+#coma.sleeping .zz {
+  display: inline;
+}
+#coma.sleeping .float {
+  transform: translate(0, 10px) scale(1.04, 0.92);
+  transition: transform 0.8s ease-in-out;
+}
+/* Pensando, Coma se vuelve un punto y coma. */
+#coma.thinking .semi {
+  display: inline;
+  animation: semi 0.9s ease-in-out infinite alternate;
+}
+#coma.thinking .face {
+  transform: translate(2px, -4px);
+}
+@keyframes semi {
+  to { transform: translate(0, -5px); }
+}
+.semi {
+  transform-box: fill-box;
+}
+
+/* En SVG el atributo hidden no oculta nada por sí solo. */
+.progress[hidden] {
+  display: none;
+}
+.progress .track {
+  fill: var(--coma);
+  opacity: 0.15;
+}
+.progress .fill {
+  fill: var(--coma);
+  transition: width 0.4s ease-out;
+}

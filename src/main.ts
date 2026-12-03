@@ -2,11 +2,21 @@ import { Gestures, IdleLife } from "./gestures";
 
 const svg = document.getElementById("coma") as unknown as SVGSVGElement;
 const hearts = svg.querySelector(".hearts") as SVGGElement;
+const progress = svg.querySelector(".progress") as SVGGElement;
+const progressFill = svg.querySelector(".progress .fill") as SVGRectElement;
+const shadow = svg.querySelector(".shadow") as SVGEllipseElement;
 const gestures = new Gestures(svg);
 const life = new IdleLife(gestures);
 
 const inTauri = "__TAURI_INTERNALS__" in window;
 const DRAG_THRESHOLD_PX = 4;
+const DOUBLE_CLICK_MS = 240;
+
+async function invoke(cmd: string, args?: Record<string, unknown>): Promise<void> {
+  if (!inTauri) return;
+  const core = await import("@tauri-apps/api/core");
+  await core.invoke(cmd, args);
+}
 
 // Corazones que salen al achucharla. Se borran solos al acabar la animación.
 function spawnHearts(): void {
@@ -28,11 +38,53 @@ function hug(): void {
   spawnHearts();
 }
 
-// Arrastrar o achuchar: si el puntero se mueve unos píxeles con el botón
-// pulsado, movemos la ventana; si no, es un clic y Coma recibe un achuchón.
+// --- Estados que decide la app (dormir, pensar, hablar) ---
+function setMood(mood: string): void {
+  switch (mood) {
+    case "sleeping":
+      svg.classList.remove("thinking");
+      svg.classList.add("sleeping");
+      life.stop();
+      break;
+    case "awake":
+      wake();
+      break;
+    case "thinking":
+      svg.classList.add("thinking");
+      break;
+    case "talking":
+      svg.classList.remove("thinking");
+      gestures.play("hop");
+      break;
+    case "happy":
+      wake();
+      gestures.play("hop");
+      gestures.play("wag");
+      break;
+    default:
+      svg.classList.remove("thinking");
+  }
+}
+
+function wake(): void {
+  if (!svg.classList.contains("sleeping")) return;
+  svg.classList.remove("sleeping");
+  life.start();
+  gestures.play("hop");
+}
+
+function setDownload(pct: number): void {
+  const done = pct >= 100;
+  progress.toggleAttribute("hidden", done);
+  shadow.style.display = done ? "" : "none";
+  progressFill.setAttribute("width", String((68 * Math.min(pct, 100)) / 100));
+}
+
+// --- Ratón: arrastrar, clic para hablar, doble clic para achuchar ---
 let press: { x: number; y: number } | null = null;
 let dragging = false;
 let settle: number | undefined;
+let pendingClick: number | undefined;
 
 // Da el arrastre por acabado si la ventana lleva un rato sin moverse.
 function scheduleDrop(ms: number): void {
@@ -60,10 +112,25 @@ svg.addEventListener("pointermove", async (e) => {
 });
 
 svg.addEventListener("pointerup", () => {
-  if (press && !dragging) hug();
+  if (press && !dragging) onClick();
   press = null;
   if (dragging && !inTauri) drop();
 });
+
+function onClick(): void {
+  wake();
+  if (pendingClick !== undefined) {
+    clearTimeout(pendingClick);
+    pendingClick = undefined;
+    hug();
+    return;
+  }
+  pendingClick = window.setTimeout(() => {
+    pendingClick = undefined;
+    gestures.play("hop");
+    void invoke("open_ask");
+  }, DOUBLE_CLICK_MS);
+}
 
 svg.addEventListener("pointerenter", () => svg.classList.add("curious"));
 svg.addEventListener("pointerleave", () => {
@@ -100,6 +167,8 @@ async function connectToApp(): Promise<void> {
       gestures.play("hop");
     }
   });
+  await listen<string>("coma://state", ({ payload }) => setMood(payload));
+  await listen<number>("coma://download", ({ payload }) => setDownload(payload));
 }
 
 if (inTauri) void connectToApp();
