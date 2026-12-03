@@ -87,7 +87,7 @@ impl ForegroundSensor for WindowsForeground {
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
         let exe = process_path(pid)?;
-        let name = friendly_name(&exe).unwrap_or_else(|| {
+        let name = cached_name(&exe).unwrap_or_else(|| {
             std::path::Path::new(&exe)
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -123,6 +123,16 @@ fn process_path(pid: u32) -> Option<String> {
     }
     ok.ok()?;
     Some(String::from_utf16_lossy(&buf[..len as usize]))
+}
+
+/// Leer la información de versión cuesta unos milisegundos de disco: se
+/// recuerda por ejecutable, que no cambia mientras la app está abierta.
+fn cached_name(exe: &str) -> Option<String> {
+    static CACHE: std::sync::Mutex<Option<std::collections::HashMap<String, Option<String>>>> =
+        std::sync::Mutex::new(None);
+    let mut cache = CACHE.lock().ok()?;
+    let map = cache.get_or_insert_with(Default::default);
+    map.entry(exe.to_string()).or_insert_with(|| friendly_name(exe)).clone()
 }
 
 /// El nombre que la app declara de sí misma ("Visual Studio Code" en vez de
