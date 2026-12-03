@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "app.minimin.desktop",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "npm run llama && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run llama && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -38,7 +38,12 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "app", "dmg", "appimage"],
+    "targets": [
+      "nsis",
+      "app",
+      "dmg",
+      "appimage"
+    ],
     "shortDescription": "Coma, tu compañera de escritorio",
     "category": "Utility",
     "icon": [
@@ -49,12 +54,20 @@
       "icons/icon.ico"
     ],
     "windows": {
-      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["Spanish"],
+        "languages": [
+          "Spanish"
+        ],
         "displayLanguageSelector": false
       }
+    },
+    "resources": {
+      "binaries/llama/": "llama/"
     }
   }
 }

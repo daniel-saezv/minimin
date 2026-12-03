@@ -4,7 +4,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
-use crate::PET;
+use crate::{bubble, coma::Coma, PET};
 
 /// Guardamos la entrada "Pausar" para poder cambiar su texto.
 struct PauseItem(Mutex<MenuItem<Wry>>);
@@ -65,5 +65,17 @@ pub fn set_paused(app: &AppHandle, paused: bool) {
             let _ = item.set_text(if paused { "Despertar a Coma" } else { "Pausar a Coma" });
         }
     }
+    if paused {
+        bubble::hide(app);
+    }
+    if let Some(coma) = app.try_state::<Coma>() {
+        coma.paused.store(paused, std::sync::atomic::Ordering::Relaxed);
+    }
     let _ = app.emit("coma://paused", paused);
+}
+
+pub fn set_tooltip(app: &AppHandle, text: &str) {
+    if let Some(tray) = app.tray_by_id("coma") {
+        let _ = tray.set_tooltip(Some(text));
+    }
 }
