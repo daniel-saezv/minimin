@@ -1,0 +1,31 @@
+name: Compilar instalador
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npx tauri build --bundles nsis
+      - name: Tamaño del instalador y del ejecutable
+        shell: pwsh
+        run: |
+          Get-ChildItem src-tauri/target/release/minimin.exe, src-tauri/target/release/bundle/nsis/*.exe |
+            ForEach-Object { "{0}: {1:N1} MB" -f $_.Name, ($_.Length / 1MB) } |
+            Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+      - uses: actions/upload-artifact@v5
+        with:
+          name: minimin-windows-instalador
+          path: src-tauri/target/release/bundle/nsis/*.exe
