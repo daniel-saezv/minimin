@@ -2,6 +2,7 @@ mod behavior;
 mod brain;
 mod bubble;
 mod coma;
+mod context;
 mod model;
 mod placement;
 mod sensors;
@@ -44,10 +45,11 @@ pub fn run() {
             let brain = LlamaCppBrain::new(LlamaCppConfig {
                 server_exe: server_exe_in(&app.path().resource_dir()?),
                 model: model::model_path(&model_dir, spec),
-                context: 4096,
+                context: 8192,
                 threads: None,
             });
-            app.manage(coma::Coma::new(Arc::new(brain), model_dir, spec));
+            let foreground = sensors::foreground_sensor();
+            app.manage(coma::Coma::new(Arc::new(brain), model_dir, spec, foreground));
 
             let pet = app
                 .get_webview_window(PET)
