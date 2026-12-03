@@ -1,0 +1,213 @@
+//! Descarga del modelo en el primer arranque. Es la única conexión de red
+//! de la app. Se puede reanudar si se corta y se verifica con SHA-256.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use futures_util::StreamExt;
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+pub struct ModelSpec {
+    pub file: &'static str,
+    pub url: &'static str,
+    /// SHA-256 esperado. Si es `None`, se usa el que publica Hugging Face.
+    pub sha256: Option<&'static str>,
+}
+
+/// Modelo de serie: Qwen3.5 0.8B instruct, Q4_K_M (~530 MB, Apache-2.0).
+pub const DEFAULT_MODEL: ModelSpec = ModelSpec {
+    file: "Qwen3.5-0.8B-Q4_K_M.gguf",
+    url: "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf",
+    sha256: None,
+};
+
+#[derive(Clone, Copy, serde::Serialize)]
+pub struct Progress {
+    pub done: u64,
+    pub total: u64,
+}
+
+impl Progress {
+    pub fn percent(&self) -> u8 {
+        if self.total == 0 {
+            0
+        } else {
+            ((self.done * 100) / self.total).min(100) as u8
+        }
+    }
+}
+
+pub fn model_path(dir: &Path, spec: &ModelSpec) -> PathBuf {
+    dir.join(spec.file)
+}
+
+/// El modelo está listo si existe el archivo y su marca de verificación.
+pub fn is_ready(dir: &Path, spec: &ModelSpec) -> bool {
+    model_path(dir, spec).exists() && dir.join(format!("{}.ok", spec.file)).exists()
+}
+
+pub async fn download(
+    dir: &Path,
+    spec: &ModelSpec,
+    url_override: Option<&str>,
+    mut on_progress: impl FnMut(Progress),
+) -> Result<PathBuf, String> {
+    let url = url_override.unwrap_or(spec.url);
+    tokio::fs::create_dir_all(dir).await.map_err(|e| e.to_string())?;
+    let final_path = model_path(dir, spec);
+    let part = dir.join(format!("{}.part", spec.file));
+    let marker = dir.join(format!("{}.ok", spec.file));
+    if final_path.exists() && marker.exists() {
+        return Ok(final_path);
+    }
+
+    let expected = match spec.sha256 {
+        Some(h) => Some(h.to_ascii_lowercase()),
+        None => published_sha256(url).await,
+    };
+
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        match fetch(&client, url, &part, &mut on_progress).await {
+            Ok(()) => break,
+            Err(e) if attempt < 6 => {
+                eprintln!("descarga interrumpida ({e}); reintento {attempt}");
+                tokio::time::sleep(Duration::from_secs(2u64.pow(attempt))).await;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+
+    if let Some(expected) = expected {
+        let got = sha256_file(&part).await?;
+        if got != expected {
+            let _ = tokio::fs::remove_file(&part).await;
+            return Err(format!("el modelo descargado no coincide (sha256 {got})"));
+        }
+    }
+    tokio::fs::rename(&part, &final_path).await.map_err(|e| e.to_string())?;
+    tokio::fs::write(&marker, b"").await.map_err(|e| e.to_string())?;
+    Ok(final_path)
+}
+
+/// Descarga (o continúa) el archivo `.part`.
+async fn fetch(
+    client: &reqwest::Client,
+    url: &str,
+    part: &Path,
+    on_progress: &mut impl FnMut(Progress),
+) -> Result<(), String> {
+    let have = tokio::fs::metadata(part).await.map(|m| m.len()).unwrap_or(0);
+    let mut req = client.get(url);
+    if have > 0 {
+        req = req.header("range", format!("bytes={have}-"));
+    }
+    let resp = req.send().await.map_err(|e| e.to_string())?;
+    let status = resp.status();
+    if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        // Ya lo teníamos entero.
+        return Ok(());
+    }
+    if !status.is_success() {
+        return Err(format!("el servidor respondió {status}"));
+    }
+    let resumed = status == reqwest::StatusCode::PARTIAL_CONTENT;
+    let start = if resumed { have } else { 0 };
+    let total = start + resp.content_length().unwrap_or(0);
+
+    let mut file = tokio::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(resumed)
+        .truncate(!resumed)
+        .open(part)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let mut done = start;
+    let mut last_report = Instant::now();
+    on_progress(Progress { done, total });
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| e.to_string())?;
+        file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+        done += chunk.len() as u64;
+        // Avisar como mucho dos veces por segundo: no hace falta más.
+        if last_report.elapsed() > Duration::from_millis(500) {
+            last_report = Instant::now();
+            on_progress(Progress { done, total });
+        }
+    }
+    file.flush().await.map_err(|e| e.to_string())?;
+    on_progress(Progress { done, total });
+    if total > 0 && done < total {
+        return Err("la descarga se cortó antes de acabar".into());
+    }
+    Ok(())
+}
+
+/// Hugging Face publica el SHA-256 de los archivos grandes en la cabecera
+/// `X-Linked-Etag` de la redirección. La leemos sin seguir la redirección.
+async fn published_sha256(url: &str) -> Option<String> {
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(20))
+        .build()
+        .ok()?;
+    let resp = client.head(url).send().await.ok()?;
+    let etag = resp.headers().get("x-linked-etag")?.to_str().ok()?;
+    let etag = etag.trim_start_matches("W/").trim_matches('"').to_ascii_lowercase();
+    (etag.len() == 64 && etag.chars().all(|c| c.is_ascii_hexdigit())).then_some(etag)
+}
+
+async fn sha256_file(path: &Path) -> Result<String, String> {
+    let mut f = tokio::fs::File::open(path).await.map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf).await.map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Descarga real (unos 530 MB). La ejecuta la CI y deja el modelo en
+    /// `MINIMIN_MODEL_DIR` para la prueba del cerebro.
+    #[tokio::test]
+    #[ignore]
+    async fn downloads_and_verifies_the_default_model() {
+        let dir = PathBuf::from(std::env::var("MINIMIN_MODEL_DIR").expect("MINIMIN_MODEL_DIR"));
+        println!("sha256 publicado: {:?}", published_sha256(DEFAULT_MODEL.url).await);
+        let t0 = Instant::now();
+        let path = download(&dir, &DEFAULT_MODEL, None, |_| {}).await.expect("descarga");
+        let size = std::fs::metadata(&path).unwrap().len();
+        println!("modelo: {} ({:.0} MB) en {:.1}s", path.display(), size as f64 / 1e6, t0.elapsed().as_secs_f32());
+        assert!(is_ready(&dir, &DEFAULT_MODEL));
+    }
+
+    #[test]
+    fn percent_is_bounded() {
+        assert_eq!(Progress { done: 5, total: 0 }.percent(), 0);
+        assert_eq!(Progress { done: 50, total: 200 }.percent(), 25);
+        assert_eq!(Progress { done: 300, total: 200 }.percent(), 100);
+    }
+}
