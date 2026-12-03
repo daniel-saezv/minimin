@@ -1,0 +1,25 @@
+[package]
+name = "minimin"
+version = "0.1.0"
+description = "Coma, tu compañera de escritorio local"
+edition = "2024"
+publish = false
+
+[lib]
+name = "minimin_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8.0", features = [] }
+
+[dependencies]
+tauri = { version = "2.13.0", features = ["tray-icon", "macos-private-api"] }
+tauri-plugin-single-instance = "2.5.5"
+
+# El instalador tiene que pesar poco: optimizamos por tamaño.
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
