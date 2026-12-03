@@ -98,8 +98,8 @@ form.addEventListener("submit", async (e) => {
   onToken.onmessage = (t) => {
     if (!answer) textEl.classList.remove("dots");
     answer += t;
-    // Sin formato en el bocadillo: quitamos las negritas de Markdown.
-    type(t.replace(/\*\*/g, ""));
+    // El bocadillo es texto plano: quitamos las marcas de Markdown que se cuelen.
+    type(t.replace(/[*#]|\$\$/g, ""));
   };
   try {
     await invoke("ask", { question, onToken });
