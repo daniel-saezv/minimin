@@ -2,6 +2,7 @@ mod behavior;
 mod brain;
 mod bubble;
 mod coma;
+mod hardware;
 mod context;
 mod model;
 mod placement;
@@ -44,12 +45,15 @@ pub fn run() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             let model_dir = app.path().app_local_data_dir()?.join("models");
-            let spec = model::by_id(settings::load(app.handle()).model.as_deref());
+            let s = settings::load(app.handle());
+            let profile = hardware::Profile::detect();
+            let spec = model::choose(s.model.as_deref(), profile.tier);
             let brain = LlamaCppBrain::new(LlamaCppConfig {
                 server_exe: server_exe_in(&app.path().resource_dir()?),
                 model: model::model_path(&model_dir, spec),
-                context: 8192,
+                context: profile.context(),
                 threads: None,
+                gpu: !s.cpu_only,
             });
             let foreground = sensors::foreground_sensor();
             app.manage(coma::Coma::new(Arc::new(brain), model_dir, spec, foreground));
