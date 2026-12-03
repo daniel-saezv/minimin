@@ -4,25 +4,34 @@ use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem}
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
-use crate::{bubble, coma::Coma, model, settings, PET};
+use crate::{bubble, coma::Coma, hardware, model, settings, PET};
 
 /// Entradas del menú que cambian de texto o de marca.
 struct Items {
     pause: Mutex<MenuItem<Wry>>,
     dnd: Mutex<CheckMenuItem<Wry>>,
     privacy: Mutex<MenuItem<Wry>>,
+    brains: Mutex<Vec<CheckMenuItem<Wry>>>,
 }
 
 const DND_FOR: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let pause = MenuItem::with_id(app, "pause", "Pausar a Coma", true, None::<&str>)?;
-    // Mientras comparamos modelos, se elige el cerebro desde aquí.
-    let current = model::by_id(settings::load(app).model.as_deref()).id;
-    let brains = model::MODELS
-        .iter()
-        .map(|m| CheckMenuItem::with_id(app, format!("model:{}", m.id), m.label, true, m.id == current, None::<&str>))
-        .collect::<tauri::Result<Vec<_>>>()?;
+    // Cerebro: automático según la RAM, o uno fijo para probar.
+    let s = settings::load(app);
+    let current = s.model.as_deref().filter(|id| *id != "auto");
+    let profile = hardware::Profile::detect();
+    let auto_label = format!(
+        "Cerebro automático ({}, {:.0} GB de RAM)",
+        if model::for_tier(profile.tier).id == model::SMALL.id { "pequeño" } else { "mediano" },
+        profile.ram_gb
+    );
+    let mut brains = vec![CheckMenuItem::with_id(app, "model:auto", auto_label, true, current.is_none(), None::<&str>)?];
+    for m in model::MODELS {
+        brains.push(CheckMenuItem::with_id(app, format!("model:{}", m.id), m.label, true, current == Some(m.id), None::<&str>)?);
+    }
+    let gpu = CheckMenuItem::with_id(app, "gpu", "Usar la tarjeta gráfica si hay", true, !s.cpu_only, None::<&str>)?;
     let dnd = CheckMenuItem::with_id(app, "dnd", "No molestar durante 1 hora", true, false, None::<&str>)?;
     let privacy = MenuItem::with_id(app, "privacy", "No mirar esta app", false, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
@@ -31,10 +40,16 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let sep3 = PredefinedMenuItem::separator(app)?;
     let mut items: Vec<&dyn IsMenuItem<Wry>> = vec![&pause, &dnd, &sep1, &privacy, &sep2];
     items.extend(brains.iter().map(|b| b as &dyn IsMenuItem<Wry>));
+    items.push(&gpu);
     items.extend([&sep3 as &dyn IsMenuItem<Wry>, &quit]);
     let menu = Menu::with_items(app, &items)?;
 
-    app.manage(Items { pause: Mutex::new(pause), dnd: Mutex::new(dnd), privacy: Mutex::new(privacy) });
+    app.manage(Items {
+        pause: Mutex::new(pause),
+        dnd: Mutex::new(dnd),
+        privacy: Mutex::new(privacy),
+        brains: Mutex::new(brains.clone()),
+    });
 
     let mut builder = TrayIconBuilder::with_id("coma")
         .tooltip("Coma")
@@ -44,6 +59,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             "pause" => toggle(app),
             "dnd" => toggle_dnd(app),
             "privacy" => toggle_privacy(app),
+            "gpu" => {
+                let mut s = settings::load(app);
+                s.cpu_only = !s.cpu_only;
+                settings::save(app, &s);
+                app.restart();
+            }
             "quit" => app.exit(0),
             id => {
                 if let Some(m) = id.strip_prefix("model:") {
@@ -107,10 +128,19 @@ pub fn set_tooltip(app: &AppHandle, text: &str) {
 /// al arrancar lo descarga con su barrita de progreso.
 fn switch_model(app: &AppHandle, id: &str) {
     let mut s = settings::load(app);
-    if model::by_id(s.model.as_deref()).id == id {
+    let new = (id != "auto").then(|| id.to_string());
+    if s.model.as_deref().filter(|m| *m != "auto") == new.as_deref() {
+        // Pulsar el ya elegido lo desmarcaría: se vuelve a marcar.
+        if let Some(items) = app.try_state::<Items>() {
+            for b in items.brains.lock().unwrap().iter() {
+                if b.id().as_ref() == format!("model:{id}") {
+                    let _ = b.set_checked(true);
+                }
+            }
+        }
         return;
     }
-    s.model = Some(id.to_string());
+    s.model = new;
     settings::save(app, &s);
     app.restart();
 }
