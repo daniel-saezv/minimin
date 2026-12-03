@@ -34,14 +34,29 @@ if (!pattern) {
 
 const headers = { "User-Agent": "minimin-build", Accept: "application/vnd.github+json" };
 if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-const api = "https://api.github.com/repos/ggml-org/llama.cpp/releases/";
-const res = await fetch(api + (PINNED_TAG === "latest" ? "latest" : `tags/${PINNED_TAG}`), { headers });
-if (!res.ok) throw new Error(`GitHub respondió ${res.status} al pedir la release ${PINNED_TAG}`);
-const release = await res.json();
-const asset = release.assets.find((a) => pattern.test(a.name));
+const api = "https://api.github.com/repos/ggml-org/llama.cpp/releases";
+
+// Con "latest" recorremos las releases recientes y cogemos la primera que
+// traiga el binario: llama.cpp publica a veces releases sin binarios.
+async function getJson(url) {
+  const res = await fetch(url, { headers });
+  if (!res.ok) throw new Error(`GitHub respondió ${res.status} al pedir ${url}`);
+  return res.json();
+}
+const candidates = PINNED_TAG === "latest"
+  ? await getJson(`${api}?per_page=30`)
+  : [await getJson(`${api}/tags/${PINNED_TAG}`)];
+let release, asset;
+for (const r of candidates) {
+  if (r.draft) continue;
+  const a = (r.assets || []).find((x) => pattern.test(x.name));
+  if (a) { release = r; asset = a; break; }
+}
 if (!asset) {
-  console.error(`La release ${release.tag_name} no tiene un binario para ${platform}. Assets:`);
-  for (const a of release.assets) console.error("  " + a.name);
+  console.error(`Ninguna release tiene un binario para ${platform}. Revisadas:`);
+  for (const r of candidates.slice(0, 5)) {
+    console.error(`  ${r.tag_name}: ${(r.assets || []).map((a) => a.name).slice(0, 12).join(", ")}`);
+  }
   process.exit(1);
 }
 
