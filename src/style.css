@@ -201,6 +201,10 @@ body {
   transform-box: fill-box;
 }
 
+/* En SVG el atributo hidden no oculta nada por sí solo. */
+.progress[hidden] {
+  display: none;
+}
 .progress .track {
   fill: var(--coma);
   opacity: 0.15;

@@ -2,6 +2,8 @@
 //! pero está pensada para añadir después los modelos del sistema
 //! (el modelo on-device de Apple, Phi Silica en Windows).
 
+#[cfg(windows)]
+mod job;
 pub mod llamacpp;
 mod sse;
 

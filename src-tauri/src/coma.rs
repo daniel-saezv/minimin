@@ -81,8 +81,11 @@ pub fn start(app: &AppHandle) {
     spawn_behavior(app);
 }
 
+// Los comandos que pueden crear la ventana del bocadillo son async: en
+// Windows, crear una ventana desde un comando síncrono (hilo principal)
+// bloquea la app entera (wry#583).
 #[tauri::command]
-pub fn bubble_choice(app: AppHandle, id: String) {
+pub async fn bubble_choice(app: AppHandle, id: String) {
     let mut s = settings::load(&app);
     match id.as_str() {
         "stay" => {
@@ -155,7 +158,7 @@ pub fn start_download(app: &AppHandle) {
 
 /// Clic en Coma: abrir el campo para preguntarle, si ya sabe hablar.
 #[tauri::command]
-pub fn open_ask(app: AppHandle) {
+pub async fn open_ask(app: AppHandle) {
     let coma = app.state::<Coma>();
     if coma.paused.load(Ordering::Relaxed) {
         return;

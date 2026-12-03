@@ -130,7 +130,7 @@ pub fn bubble_pull(state: tauri::State<'_, BubbleState>) -> Content {
 }
 
 #[tauri::command]
-pub fn bubble_close(app: AppHandle, seq: u64) {
+pub async fn bubble_close(app: AppHandle, seq: u64) {
     // Solo cerramos si nadie ha puesto otro mensaje mientras tanto.
     let current = app.state::<BubbleState>().0.lock().unwrap().seq;
     if current == seq {

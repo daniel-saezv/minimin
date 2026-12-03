@@ -95,6 +95,8 @@ impl LlamaCppBrain {
         let mut child = cmd
             .spawn()
             .map_err(|e| BrainError::Engine(format!("no se pudo lanzar llama-server: {e}")))?;
+        #[cfg(windows)]
+        super::job::tie_to_app(&child);
 
         let health = format!("http://127.0.0.1:{port}/health");
         let deadline = Instant::now() + START_TIMEOUT;
