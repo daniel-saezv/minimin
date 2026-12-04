@@ -18,6 +18,7 @@ use crate::{privacy, sensors, settings, tray, PET};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ModelStatus {
+    Checking,
     Missing,
     Downloading(u8),
     Ready,
@@ -28,6 +29,7 @@ pub struct Coma {
     pub paused: AtomicBool,
     pub model: Mutex<ModelStatus>,
     pub brain: Arc<dyn Brain>,
+    answering: tokio::sync::Mutex<()>,
     history: Mutex<(Vec<Turn>, Instant)>,
     model_dir: std::path::PathBuf,
     spec: &'static ModelSpec,
@@ -53,11 +55,11 @@ impl Coma {
         spec: &'static ModelSpec,
         foreground: Box<dyn ForegroundSensor>,
     ) -> Self {
-        let ready = model::is_ready(&model_dir, spec);
         Self {
             paused: AtomicBool::new(false),
-            model: Mutex::new(if ready { ModelStatus::Ready } else { ModelStatus::Missing }),
+            model: Mutex::new(ModelStatus::Checking),
             brain,
+            answering: tokio::sync::Mutex::new(()),
             history: Mutex::new((Vec::new(), Instant::now())),
             model_dir,
             spec,
@@ -75,8 +77,9 @@ impl Coma {
 
     /// La app activa, salvo que sea privada: entonces Coma no sabe nada de ella.
     pub fn visible_app(&self, app: &AppHandle) -> Option<ActiveApp> {
+        let settings = settings::load(app)?;
         let active = self.foreground.active()?;
-        (!privacy::is_private(&active, &settings::load(app).excluded_apps)).then_some(active)
+        (!privacy::is_private(&active, &settings.excluded_apps)).then_some(active)
     }
 
     pub fn dnd(&self) -> bool {
@@ -94,63 +97,124 @@ pub fn pet_state(app: &AppHandle, state: &str) {
 
 /// Arranque: bienvenida la primera vez; si no, retoma la descarga pendiente.
 pub fn start(app: &AppHandle) {
-    let s = settings::load(app);
-    let coma = app.state::<Coma>();
-    if !s.onboarded {
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(1500)).await;
-            bubble::show(
-                &app,
-                Content {
-                    text: "¡Hola! Soy Coma, la pausa que te acompaña. ¿Me quedo contigo? Me despertaré cuando enciendas el ordenador.".into(),
-                    buttons: vec![
-                        Button { id: "stay", label: "Sí, quédate" },
-                        Button { id: "today", label: "Solo hoy" },
-                    ],
-                    ..Default::default()
-                },
-            );
-        });
-    } else if coma.status() != ModelStatus::Ready {
-        start_download(app);
-    }
     spawn_behavior(app);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let coma = app.state::<Coma>();
+        let status = match model::verify_installed(&coma.model_dir, coma.spec).await {
+            Ok(true) => ModelStatus::Ready,
+            Ok(false) => ModelStatus::Missing,
+            Err(e) => {
+                eprintln!("no se pudo comprobar el modelo local: {e}");
+                ModelStatus::Failed
+            }
+        };
+        *coma.model.lock().unwrap() = status;
+        let s = settings::load(&app);
+        if !s.as_ref().is_some_and(|s| s.onboarded) {
+            if !bubble::is_busy(&app) { welcome(&app); }
+        } else if s.is_some_and(|s| s.download_allowed) && status != ModelStatus::Ready {
+            start_download(&app);
+        }
+    });
+}
+
+fn welcome(app: &AppHandle) {
+    let (text, buttons) = if settings::load(app).is_none() {
+        ("No puedo leer tus ajustes. No miraré tus ventanas. Si restableces los ajustes, tendrás que volver a excluir tus apps.",
+         vec![Button { id: "restore", label: "Restablecer ajustes" }, Button { id: "later", label: "Ahora no" }])
+    } else {
+        ("¡Hola! Soy Coma. ¿Quieres que te acompañe cada vez que enciendas el ordenador?",
+         vec![Button { id: "stay", label: "Sí, quédate" }, Button { id: "today", label: "Solo hoy" }])
+    };
+    bubble::show(app, Content { text: text.into(), buttons, ..Default::default() });
+}
+
+fn offer_chat(app: &AppHandle) {
+    let spec = app.state::<Coma>().spec;
+    bubble::show(app, Content {
+        text: format!("Ya he elegido el chat para tu equipo. Solo necesita una descarga de {} MB. Después funciona sin internet.", spec.bytes.div_ceil(1_000_000)),
+        buttons: vec![Button { id: "download", label: "Descargar" }, Button { id: "later", label: "Seguir sin chat" }],
+        ..Default::default()
+    });
 }
 
 // Los comandos que pueden crear la ventana del bocadillo son async: en
 // Windows, crear una ventana desde un comando síncrono (hilo principal)
 // bloquea la app entera (wry#583).
 #[tauri::command]
-pub async fn bubble_choice(app: AppHandle, id: String) {
-    let mut s = settings::load(&app);
-    match id.as_str() {
-        "stay" => {
-            if let Err(e) = app.autolaunch().enable() {
-                eprintln!("no se pudo activar el arranque automático: {e}");
-            }
-            bubble::say(&app, "¡Bien! Mientras aprendo a hablar, que tardo unos minutos, te avisaré para hacer pausas.");
-        }
-        _ => bubble::say(&app, "Vale, hoy me quedo. Mientras aprendo a hablar, te avisaré para hacer pausas."),
+pub async fn bubble_choice(app: AppHandle, seq: u64, id: String) {
+    if !bubble::accept_choice(&app, seq, &id) {
+        return;
     }
-    s.onboarded = true;
-    settings::save(&app, &s);
-    pet_state(&app, "happy");
-    start_download(&app);
+    match id.as_str() {
+        "stay" | "today" => {
+            let enable_startup = id == "stay" && match app.autolaunch().is_enabled() {
+                Ok(enabled) => !enabled,
+                Err(e) => {
+                    eprintln!("comprobar arranque automático: {e}");
+                    bubble::say(&app, "No he podido comprobar el inicio automático. Haz clic en mí para volver a elegir.");
+                    return;
+                }
+            };
+            if enable_startup {
+                if let Err(e) = app.autolaunch().enable() {
+                    eprintln!("arranque automático: {e}");
+                    bubble::say(&app, "No he podido activar el inicio automático. Haz clic en mí para volver a elegir.");
+                    return;
+                }
+            }
+            if let Err(e) = settings::update(&app, |s| s.onboarded = true) {
+                if enable_startup {
+                    if let Err(rollback) = app.autolaunch().disable() {
+                        eprintln!("guardar bienvenida: {e}; deshacer inicio automático: {rollback}");
+                        bubble::say(&app, "No he podido guardar tus ajustes. El inicio automático puede haber quedado activado.");
+                        return;
+                    }
+                }
+                settings::report_error(&app, e);
+                return;
+            }
+            pet_state(&app, "happy");
+            if app.state::<Coma>().status() == ModelStatus::Ready {
+                bubble::say(&app, "¡Ya podemos charlar! Haz clic en mí cuando quieras.");
+            } else {
+                offer_chat(&app);
+            }
+        }
+        "download" => {
+            if let Err(e) = settings::update(&app, |s| s.download_allowed = true) {
+                settings::report_error(&app, e);
+                return;
+            }
+            bubble::say(&app, "Te avisaré cuando podamos charlar. Mientras tanto, sigo contigo.");
+            start_download(&app);
+        }
+        "later" => bubble::say(&app, "Sigo aquí para acompañarte. Haz clic en mí si cambias de idea."),
+        "restore" => match app.state::<settings::Store>().restore() {
+            Ok(()) => app.restart(),
+            Err(e) => settings::report_error(&app, e),
+        },
+        _ => {
+            eprintln!("acción de bienvenida no reconocida: {id}");
+            bubble::say(&app, "No he podido aplicar esa opción. Haz clic en mí para volver a elegir.");
+        }
+    }
 }
 
 pub fn start_download(app: &AppHandle) {
+    let Some(s) = settings::load(app).filter(|s| s.download_allowed) else { return };
     let coma = app.state::<Coma>();
     {
         let mut st = coma.model.lock().unwrap();
-        if matches!(*st, ModelStatus::Downloading(_) | ModelStatus::Ready) {
+        if matches!(*st, ModelStatus::Checking | ModelStatus::Downloading(_) | ModelStatus::Ready) {
             return;
         }
         *st = ModelStatus::Downloading(0);
     }
     let dir = coma.model_dir.clone();
     let spec = coma.spec;
-    let url = settings::load(app).model_url;
+    let url = s.model_url;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut last_pct = u8::MAX;
@@ -180,7 +244,7 @@ pub fn start_download(app: &AppHandle) {
             Err(e) => {
                 eprintln!("descarga del modelo: {e}");
                 *coma.model.lock().unwrap() = ModelStatus::Failed;
-                tray::set_tooltip(&app, "Coma · sin conexión para aprender a hablar");
+                tray::set_tooltip(&app, "Coma · descarga pendiente");
                 bubble::say(&app, "No he podido terminar de aprender a hablar. Lo vuelvo a intentar en un rato.");
                 let retry = app.clone();
                 tauri::async_runtime::spawn(async move {
@@ -207,41 +271,72 @@ pub async fn open_ask(app: AppHandle) {
     if coma.paused.load(Ordering::Relaxed) {
         return;
     }
-    match coma.status() {
-        ModelStatus::Ready => {
-            let clip = read_clipboard();
+    let settings = settings::load(&app).filter(|s| s.onboarded);
+    match (coma.status(), settings) {
+        (ModelStatus::Checking, _) => bubble::say(&app, "Estoy comprobando el chat. Vuelve a probar en un momento."),
+        (_, None) => welcome(&app),
+        (ModelStatus::Ready, Some(_)) => {
+            let clip = read_clipboard().unwrap_or_else(|e| {
+                eprintln!("vista previa del portapapeles: {e}");
+                None
+            });
             let visible = coma.visible_app(&app);
             bubble::show(
                 &app,
                 Content {
                     input: true,
                     clipboard: clip.as_deref().map(context::preview),
-                    can_look: coma.screen.is_some() && visible.is_some(),
-                    app: visible.map(|a| a.name),
+                    clipboard_text: clip,
+                    can_look: coma.screen.is_some() && visible.as_ref().is_some_and(|a| a.window.is_some()),
+                    app: visible.as_ref().map(|a| a.name.clone()),
+                    ocr_target: visible,
                     ..Default::default()
                 },
             )
         }
-        ModelStatus::Downloading(p) => {
+        (ModelStatus::Downloading(p), Some(_)) => {
             bubble::say(&app, format!("Todavía estoy aprendiendo a hablar ({p}%). Te aviso cuando acabe."))
         }
-        ModelStatus::Missing | ModelStatus::Failed => {
-            if settings::load(&app).onboarded {
+        (ModelStatus::Missing | ModelStatus::Failed, Some(s)) => {
+            if s.download_allowed {
                 bubble::say(&app, "Aún no sé hablar. Voy a intentar aprender ahora mismo.");
                 start_download(&app);
+            } else {
+                offer_chat(&app);
             }
         }
     }
 }
 
-fn read_clipboard() -> Option<String> {
-    let text = arboard::Clipboard::new().ok()?.get_text().ok()?;
-    context::tidy(&text)
+fn read_clipboard() -> Result<Option<String>, arboard::Error> {
+    match arboard::Clipboard::new()?.get_text() {
+        Ok(text) => Ok(context::tidy(&text)),
+        Err(arboard::Error::ContentNotAvailable) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+#[tauri::command]
+pub async fn refresh_clipboard(app: AppHandle, seq: u64) -> Result<Option<String>, String> {
+    bubble::input_content(&app, seq)?;
+    let text = read_clipboard().map_err(|e| {
+        eprintln!("actualizar el portapapeles: {e}");
+        "No he podido leer lo copiado. La vista previa anterior no ha cambiado."
+    })?;
+    let state = app.state::<bubble::BubbleState>();
+    let mut c = state.0.lock().unwrap();
+    if !c.input || c.seq != seq {
+        return Err("El bocadillo ha cambiado. Vuelve a abrirlo para actualizar lo copiado.".into());
+    }
+    c.clipboard = text.as_deref().map(context::preview);
+    c.clipboard_text = text;
+    Ok(c.clipboard.clone())
 }
 
 #[tauri::command]
 pub async fn ask(
     app: AppHandle,
+    seq: u64,
     question: String,
     use_clipboard: bool,
     look: bool,
@@ -252,29 +347,35 @@ pub async fn ask(
         return Ok(());
     }
     let coma = app.state::<Coma>();
+    let content = bubble::input_content(&app, seq)?;
+    let _answering = coma.answering.try_lock().map_err(|_| "Todavía estoy terminando la respuesta anterior.")?;
     let active = coma.visible_app(&app);
 
     // Primero lo que pide la persona: lo copiado y, si quiere, la pantalla.
     let mut fresh = Extra::default();
     if use_clipboard {
-        fresh.clipboard = read_clipboard();
+        fresh.clipboard = content.clipboard_text;
     }
     if look {
-        if active.is_none() {
-            return Err("Esa ventana es privada: no la miro.".into());
-        }
-        if let Some(reader) = coma.screen.clone() {
-            pet_state(&app, "looking");
-            let read = tauri::async_runtime::spawn_blocking(move || reader.read()).await;
-            pet_state(&app, "idle");
-            match read {
-                Ok(Ok(text)) => match context::tidy(&text) {
-                    Some(t) => fresh.screen = Some(t),
-                    None => return Err("He mirado, pero no veo texto en esa ventana.".into()),
-                },
-                Ok(Err(e)) => return Err(format!("No he podido mirar tu pantalla: {e}.")),
-                Err(_) => return Err("No he podido mirar tu pantalla.".into()),
-            }
+        let target = content.ocr_target
+            .filter(|target| content.can_look && active.as_ref().is_some_and(|now| target.same_document(now)))
+            .ok_or("Esa ventana ha cambiado, es privada o ya no está disponible.")?;
+        let reader = coma.screen.clone().ok_or("No puedo leer la pantalla en este equipo.")?;
+        pet_state(&app, "looking");
+        let capture_app = app.clone();
+        let read = tauri::async_runtime::spawn_blocking(move || {
+            reader.read(&target, &|now| {
+                settings::load(&capture_app).is_some_and(|s| !privacy::is_private(now, &s.excluded_apps))
+            })
+        }).await;
+        pet_state(&app, "idle");
+        match read {
+            Ok(Ok(text)) => match context::tidy(&text) {
+                Some(t) => fresh.screen = Some(t),
+                None => return Err("He mirado, pero no veo texto en esa ventana.".into()),
+            },
+            Ok(Err(e)) => return Err(format!("No he podido mirar tu pantalla: {e}.")),
+            Err(_) => return Err("No he podido mirar tu pantalla.".into()),
         }
     }
 
@@ -331,6 +432,7 @@ pub async fn ask(
             eprintln!("cerebro: {e}");
             Err(match e {
                 BrainError::NotReady => "Todavía estoy aprendiendo a hablar.".into(),
+                BrainError::Engine(_) if !answer.is_empty() => "Mi respuesta se ha interrumpido. Puedes volver a enviarme la pregunta.".into(),
                 BrainError::Engine(_) => "Uy, me he liado. ¿Me lo preguntas otra vez?".into(),
             })
         }
@@ -435,8 +537,10 @@ async fn walk(app: &AppHandle, seed: u64) {
 /// esconde; al salir, vuelve. Lo llama el aviso de cambio de app activa.
 pub fn on_foreground_change(app: &AppHandle) {
     let coma = app.state::<Coma>();
-    let full = coma.foreground.active().is_some_and(|a| a.fullscreen);
-    tray::refresh_privacy_item(app);
+    let settings = settings::load(app);
+    let active = settings.as_ref().and_then(|_| coma.foreground.active());
+    tray::refresh_privacy_item(app, active.as_ref(), settings.as_ref());
+    let full = active.is_some_and(|a| a.fullscreen);
     if coma.hidden_for_fullscreen.swap(full, Ordering::Relaxed) == full || coma.paused.load(Ordering::Relaxed) {
         return;
     }

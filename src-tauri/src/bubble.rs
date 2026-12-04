@@ -27,8 +27,12 @@ pub struct Content {
     pub input: bool,
     /// Vista previa de lo copiado, para ofrecer "Usar lo copiado".
     pub clipboard: Option<String>,
+    #[serde(skip)]
+    pub clipboard_text: Option<String>,
     /// Se puede pedir a Coma que mire la pantalla.
     pub can_look: bool,
+    #[serde(skip)]
+    pub ocr_target: Option<crate::sensors::ActiveApp>,
     /// App que la persona estaba usando, para el texto del campo.
     pub app: Option<String>,
     /// Se cierra solo tras este tiempo (sin botones ni campo de texto).
@@ -107,8 +111,7 @@ pub fn hide(app: &AppHandle) {
     }
     let state = app.state::<BubbleState>();
     let mut c = state.0.lock().unwrap();
-    c.input = false;
-    c.buttons.clear();
+    *c = Content { seq: c.seq, ..Default::default() };
 }
 
 /// Encima de Coma, alineado a su derecha; dentro de la pantalla siempre.
@@ -133,6 +136,26 @@ fn place(app: &AppHandle, bubble: &tauri::WebviewWindow) {
 #[tauri::command]
 pub fn bubble_pull(state: tauri::State<'_, BubbleState>) -> Content {
     state.0.lock().unwrap().clone()
+}
+
+pub fn input_content(app: &AppHandle, seq: u64) -> Result<Content, String> {
+    let state = app.state::<BubbleState>();
+    let content = state.0.lock().unwrap();
+    if content.input && content.seq == seq {
+        Ok(content.clone())
+    } else {
+        Err("Esta conversación ya se cerró. Vuelve a abrirla para preguntar.".into())
+    }
+}
+
+pub fn accept_choice(app: &AppHandle, seq: u64, id: &str) -> bool {
+    let state = app.state::<BubbleState>();
+    let mut c = state.0.lock().unwrap();
+    if c.seq != seq || !c.buttons.iter().any(|b| b.id == id) {
+        return false;
+    }
+    c.buttons.clear();
+    true
 }
 
 #[tauri::command]

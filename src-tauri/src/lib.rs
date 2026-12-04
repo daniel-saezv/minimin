@@ -37,6 +37,7 @@ pub fn run() {
             bubble::bubble_close,
             coma::bubble_choice,
             coma::open_ask,
+            coma::refresh_clipboard,
             coma::ask,
         ])
         .setup(|app| {
@@ -45,7 +46,9 @@ pub fn run() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             let model_dir = app.path().app_local_data_dir()?.join("models");
-            let s = settings::load(app.handle());
+            app.manage(settings::Store::open(app.path().app_config_dir()?));
+            // Los valores de hardware siguen siendo seguros en modo sin captura.
+            let s = settings::load(app.handle()).unwrap_or_default();
             let profile = hardware::Profile::detect();
             let spec = model::choose(s.model.as_deref(), profile.tier);
             let brain = LlamaCppBrain::new(LlamaCppConfig {
@@ -65,7 +68,7 @@ pub fn run() {
             pet.show()?;
 
             tray::create(app.handle())?;
-            tray::refresh_privacy_item(app.handle());
+            coma::on_foreground_change(app.handle());
             let handle = app.handle().clone();
             app.state::<coma::Coma>()
                 .foreground

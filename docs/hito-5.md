@@ -4,7 +4,7 @@ Coma mira cuánta memoria tiene el ordenador y elige su cerebro, y usa la tarjet
 
 ## Qué comprobar
 
-1. **Cerebro automático.** En la bandeja, «Cerebro automático (mediano, 16 GB de RAM)» viene marcado y dice qué ha elegido y por qué:
+1. **Cerebro automático.** En **Bandeja → Ajustes avanzados**, «Cerebro automático (mediano, 16 GB de RAM)» viene marcado y dice qué ha elegido y por qué:
    - Menos de 12 GB de RAM: cerebro pequeño (0,8B, ~1,2 GB mientras habla, contexto de 4096).
    - 12 GB o más: cerebro mediano (2B, ~2,2 GB mientras habla, contexto de 8192).
    - Puedes fijar uno a mano para compararlos; «automático» vuelve a la elección por RAM. Coma se reinicia y, si hace falta, descarga el otro (la barrita aparece bajo Coma).
