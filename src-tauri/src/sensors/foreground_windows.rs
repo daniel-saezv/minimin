@@ -21,6 +21,7 @@ use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORI
 use super::{ActiveApp, ForegroundSensor};
 
 static LAST: AtomicIsize = AtomicIsize::new(0);
+static LISTENER: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
 
 unsafe extern "system" fn on_foreground(
     _hook: HWINEVENTHOOK,
@@ -33,6 +34,9 @@ unsafe extern "system" fn on_foreground(
 ) {
     if !hwnd.is_invalid() && !is_ours(hwnd) {
         LAST.store(hwnd.0 as isize, Ordering::Relaxed);
+        if let Some(f) = LISTENER.get() {
+            f();
+        }
     }
 }
 
@@ -81,6 +85,10 @@ pub fn last_window() -> Option<HWND> {
 }
 
 impl ForegroundSensor for WindowsForeground {
+    fn on_change(&self, f: Box<dyn Fn() + Send + Sync>) {
+        let _ = LISTENER.set(f);
+    }
+
     fn active(&self) -> Option<ActiveApp> {
         let hwnd = last_window()?;
         let title = window_title(hwnd);

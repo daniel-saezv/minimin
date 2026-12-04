@@ -2,7 +2,7 @@
 // y la quita al terminar. No hay bucle de animación: entre gestos la página
 // está quieta y el navegador no repinta nada.
 
-export type Gesture = "blink" | "breathe" | "wag" | "look" | "hop" | "hug" | "land";
+export type Gesture = "blink" | "breathe" | "wag" | "look" | "hop" | "hug" | "land" | "doze" | "yawn";
 
 const DURATION_MS: Record<Gesture, number> = {
   blink: 160,
@@ -12,6 +12,8 @@ const DURATION_MS: Record<Gesture, number> = {
   hop: 700,
   hug: 900,
   land: 600,
+  doze: 2200,
+  yawn: 1800,
 };
 
 export class Gestures {
@@ -63,8 +65,18 @@ export class IdleLife {
   }
 }
 
+// De noche Coma está más dormilona: cabecea y bosteza más.
 function pick(): Gesture {
+  const h = new Date().getHours();
+  const night = h >= 22 || h < 7;
   const r = Math.random();
+  if (night) {
+    if (r < 0.4) return "blink";
+    if (r < 0.65) return "doze";
+    if (r < 0.75) return "yawn";
+    if (r < 0.9) return "breathe";
+    return "wag";
+  }
   if (r < 0.55) return "blink";
   if (r < 0.75) return "breathe";
   if (r < 0.9) return "wag";

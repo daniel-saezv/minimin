@@ -6,8 +6,14 @@ use tauri::{AppHandle, Emitter, Manager, Wry};
 
 use crate::{bubble, coma::Coma, model, settings, PET};
 
-/// Guardamos la entrada "Pausar" para poder cambiar su texto.
-struct PauseItem(Mutex<MenuItem<Wry>>);
+/// Entradas del menú que cambian de texto o de marca.
+struct Items {
+    pause: Mutex<MenuItem<Wry>>,
+    dnd: Mutex<CheckMenuItem<Wry>>,
+    privacy: Mutex<MenuItem<Wry>>,
+}
+
+const DND_FOR: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let pause = MenuItem::with_id(app, "pause", "Pausar a Coma", true, None::<&str>)?;
@@ -17,15 +23,18 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .iter()
         .map(|m| CheckMenuItem::with_id(app, format!("model:{}", m.id), m.label, true, m.id == current, None::<&str>))
         .collect::<tauri::Result<Vec<_>>>()?;
+    let dnd = CheckMenuItem::with_id(app, "dnd", "No molestar durante 1 hora", true, false, None::<&str>)?;
+    let privacy = MenuItem::with_id(app, "privacy", "No mirar esta app", false, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
-    let mut items: Vec<&dyn IsMenuItem<Wry>> = vec![&pause, &sep1];
+    let sep3 = PredefinedMenuItem::separator(app)?;
+    let mut items: Vec<&dyn IsMenuItem<Wry>> = vec![&pause, &dnd, &sep1, &privacy, &sep2];
     items.extend(brains.iter().map(|b| b as &dyn IsMenuItem<Wry>));
-    items.extend([&sep2 as &dyn IsMenuItem<Wry>, &quit]);
+    items.extend([&sep3 as &dyn IsMenuItem<Wry>, &quit]);
     let menu = Menu::with_items(app, &items)?;
 
-    app.manage(PauseItem(Mutex::new(pause)));
+    app.manage(Items { pause: Mutex::new(pause), dnd: Mutex::new(dnd), privacy: Mutex::new(privacy) });
 
     let mut builder = TrayIconBuilder::with_id("coma")
         .tooltip("Coma")
@@ -33,6 +42,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "pause" => toggle(app),
+            "dnd" => toggle_dnd(app),
+            "privacy" => toggle_privacy(app),
             "quit" => app.exit(0),
             id => {
                 if let Some(m) = id.strip_prefix("model:") {
@@ -72,8 +83,8 @@ pub fn set_paused(app: &AppHandle, paused: bool) {
         return;
     };
     let _ = if paused { win.hide() } else { win.show() };
-    if let Some(item) = app.try_state::<PauseItem>() {
-        if let Ok(item) = item.0.lock() {
+    if let Some(items) = app.try_state::<Items>() {
+        if let Ok(item) = items.pause.lock() {
             let _ = item.set_text(if paused { "Despertar a Coma" } else { "Pausar a Coma" });
         }
     }
@@ -102,4 +113,79 @@ fn switch_model(app: &AppHandle, id: &str) {
     s.model = Some(id.to_string());
     settings::save(app, &s);
     app.restart();
+}
+
+fn toggle_dnd(app: &AppHandle) {
+    let coma = app.state::<Coma>();
+    let on = !coma.dnd();
+    *coma.dnd_until.lock().unwrap() = on.then(|| std::time::Instant::now() + DND_FOR);
+    set_dnd_checked(app, on);
+    if on {
+        bubble::hide(app);
+    }
+    let _ = app.emit_to(PET, "coma://state", if on { "dnd" } else { "dnd-off" });
+}
+
+pub fn set_dnd_checked(app: &AppHandle, on: bool) {
+    if let Some(items) = app.try_state::<Items>() {
+        if let Ok(item) = items.dnd.lock() {
+            if item.is_checked().ok() != Some(on) {
+                let _ = item.set_checked(on);
+                if !on {
+                    let _ = app.emit_to(PET, "coma://state", "dnd-off");
+                }
+            }
+        }
+    }
+}
+
+/// Excluye la app activa (o la vuelve a permitir). El texto del menú dice
+/// cuál es, y se actualiza cada vez que cambias de app.
+fn toggle_privacy(app: &AppHandle) {
+    let coma = app.state::<Coma>();
+    let Some(active) = coma.foreground.active() else { return };
+    let mut s = settings::load(app);
+    let was = s.excluded_apps.iter().any(|e| e.eq_ignore_ascii_case(&active.process));
+    if was {
+        s.excluded_apps.retain(|e| !e.eq_ignore_ascii_case(&active.process));
+    } else {
+        s.excluded_apps.push(active.process.clone());
+    }
+    settings::save(app, &s);
+    refresh_privacy_item(app);
+    bubble::say(
+        app,
+        if was {
+            format!("Vale, vuelvo a poder ayudarte con {}.", active.name)
+        } else {
+            format!("Hecho: no miraré {} ni sabré que la usas.", active.name)
+        },
+    );
+}
+
+pub fn refresh_privacy_item(app: &AppHandle) {
+    let Some(items) = app.try_state::<Items>() else { return };
+    let coma = app.state::<Coma>();
+    let active = coma.foreground.active();
+    let Ok(item) = items.privacy.lock() else { return };
+    match active {
+        Some(a) if !a.name.is_empty() => {
+            let s = settings::load(app);
+            let excluded = s.excluded_apps.iter().any(|e| e.eq_ignore_ascii_case(&a.process));
+            let fixed = !excluded && crate::privacy::is_private(&a, &s.excluded_apps);
+            let text = if fixed {
+                format!("{} es privada: no la miro", a.name)
+            } else if excluded {
+                format!("Volver a mirar {}", a.name)
+            } else {
+                format!("No mirar {}", a.name)
+            };
+            let _ = item.set_text(text);
+            let _ = item.set_enabled(!fixed);
+        }
+        _ => {
+            let _ = item.set_text("No mirar esta app");
+            let _ = item.set_enabled(false);
+        }
+    }
 }

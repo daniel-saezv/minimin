@@ -53,6 +53,20 @@ function setMood(mood: string): void {
       svg.classList.remove("looking");
       svg.classList.add("thinking");
       break;
+    case "yawn":
+      wake();
+      gestures.play("yawn");
+      break;
+    case "dnd":
+      svg.classList.add("dnd");
+      break;
+    case "dnd-off":
+      svg.classList.remove("dnd");
+      break;
+    case "walk-left":
+    case "walk-right":
+      svg.classList.add("walking", mood);
+      break;
     case "looking":
       wake();
       svg.classList.add("looking");
@@ -67,7 +81,7 @@ function setMood(mood: string): void {
       gestures.play("wag");
       break;
     default:
-      svg.classList.remove("thinking", "looking");
+      svg.classList.remove("thinking", "looking", "walking", "walk-left", "walk-right");
   }
 }
 

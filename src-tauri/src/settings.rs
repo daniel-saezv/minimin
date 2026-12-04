@@ -13,6 +13,10 @@ pub struct Settings {
     /// Modelo elegido en la bandeja ("0.8b" o "2b"). Sin valor, el de serie.
     #[serde(default)]
     pub model: Option<String>,
+    /// Apps (ejecutable en minúsculas) que Coma no debe mirar, además de las
+    /// que nunca mira (gestores de contraseñas, ventanas privadas).
+    #[serde(default)]
+    pub excluded_apps: Vec<String>,
     /// URL de un modelo distinto al de serie (opcional).
     #[serde(default)]
     pub model_url: Option<String>,
