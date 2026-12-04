@@ -10,7 +10,10 @@ pub struct Settings {
     /// Ya respondió a la bienvenida.
     #[serde(default)]
     pub onboarded: bool,
-    /// Modelo elegido en la bandeja ("0.8b" o "2b"). Sin valor, el de serie.
+    /// Usar solo el procesador aunque haya gráfica (como un portátil básico).
+    #[serde(default)]
+    pub cpu_only: bool,
+    /// Modelo elegido en la bandeja ("0.8b" o "2b"). Sin valor o "auto", según la RAM.
     #[serde(default)]
     pub model: Option<String>,
     /// Apps (ejecutable en minúsculas) que Coma no debe mirar, además de las

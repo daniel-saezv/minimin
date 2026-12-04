@@ -23,6 +23,9 @@ pub struct LlamaCppConfig {
     pub model: PathBuf,
     pub context: u32,
     pub threads: Option<u32>,
+    /// Usar la gráfica si llama.cpp encuentra una (Vulkan en Windows,
+    /// Metal en Mac). Sin gráfica, sigue en el procesador.
+    pub gpu: bool,
 }
 
 struct Running {
@@ -78,6 +81,11 @@ impl LlamaCppBrain {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        if self.cfg.gpu {
+            cmd.args(["-ngl", "99"]);
+        } else {
+            cmd.args(["-ngl", "0", "--device", "none"]);
+        }
         if let Some(t) = self.cfg.threads {
             cmd.args(["-t", &t.to_string()]);
         }
@@ -284,8 +292,9 @@ mod tests {
         let brain = LlamaCppBrain::new(LlamaCppConfig {
             server_exe: PathBuf::from(dir).join(if cfg!(windows) { "llama-server.exe" } else { "llama-server" }),
             model: PathBuf::from(model),
-            context: 2048,
+            context: 4096,
             threads: None,
+            gpu: std::env::var("MINIMIN_CPU_ONLY").is_err(),
         });
 
         let t0 = Instant::now();

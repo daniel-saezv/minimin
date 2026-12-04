@@ -13,14 +13,18 @@ const PINNED_TAG = process.env.LLAMA_TAG || "b12969";
 const OUT = join(import.meta.dirname, "..", "src-tauri", "binaries", "llama");
 const exe = process.platform === "win32" ? "llama-server.exe" : "llama-server";
 
+// Windows: build Vulkan, que usa cualquier gráfica (NVIDIA, AMD, Intel) sin
+// instalar nada y, si no hay, sigue en el procesador. Mac: Metal ya va dentro.
 const ASSETS = {
-  "win32-x64": /-bin-win-cpu-x64\.zip$/,
+  "win32-x64": /-bin-win-vulkan-x64\.zip$/,
   "darwin-arm64": /-bin-macos-arm64\.(zip|tar\.gz)$/,
   "linux-x64": /-bin-ubuntu-x64\.(zip|tar\.gz)$/,
 };
 
 const versionFile = join(OUT, "VERSION");
-if (existsSync(join(OUT, exe)) && (PINNED_TAG === "latest" || readFileSync(versionFile, "utf8").trim() === PINNED_TAG)) {
+const platformKey = `${process.platform}-${process.arch}`;
+const wanted = `${PINNED_TAG} ${ASSETS[platformKey]?.source ?? ""}`;
+if (existsSync(join(OUT, exe)) && existsSync(versionFile) && readFileSync(versionFile, "utf8").trim() === wanted) {
   console.log(`llama-server ya está en ${OUT}`);
   process.exit(0);
 }
@@ -104,6 +108,6 @@ for (const f of readdirSync(binDir)) {
     console.log(`  ${f}`);
   }
 }
-writeFileSync(versionFile, release.tag_name + "\n");
+writeFileSync(versionFile, `${release.tag_name} ${pattern.source}\n`);
 rmSync(tmp, { recursive: true, force: true });
 console.log(`llama-server ${release.tag_name} listo: ${(bytes / 1e6).toFixed(1)} MB en ${OUT}`);

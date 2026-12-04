@@ -8,6 +8,8 @@ use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use crate::hardware::Tier;
+
 pub struct ModelSpec {
     /// Nombre corto que se guarda en los ajustes.
     pub id: &'static str,
@@ -37,14 +39,29 @@ pub const MEDIUM: ModelSpec = ModelSpec {
     sha256: Some("aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"),
 };
 
-/// Los modelos entre los que se puede elegir desde la bandeja. Mientras
-/// comparamos, se guardan los dos en disco; en el hito 5 se elegirá según
-/// la RAM del equipo.
+/// Los modelos entre los que se puede elegir desde la bandeja. Por defecto
+/// se elige solo según la RAM (ver `choose`).
 pub const MODELS: [&ModelSpec; 2] = [&SMALL, &MEDIUM];
 pub const DEFAULT_MODEL: &ModelSpec = &MEDIUM;
 
 pub fn by_id(id: Option<&str>) -> &'static ModelSpec {
     MODELS.iter().copied().find(|m| Some(m.id) == id).unwrap_or(DEFAULT_MODEL)
+}
+
+/// El cerebro que toca para este equipo.
+pub fn for_tier(tier: Tier) -> &'static ModelSpec {
+    match tier {
+        Tier::Low => &SMALL,
+        Tier::Mid => &MEDIUM,
+    }
+}
+
+/// Lo elegido en la bandeja o, en automático (sin elección), según la RAM.
+pub fn choose(setting: Option<&str>, tier: Tier) -> &'static ModelSpec {
+    match setting {
+        Some(id) if id != "auto" => by_id(Some(id)),
+        _ => for_tier(tier),
+    }
 }
 
 #[derive(Clone, Copy, serde::Serialize)]
