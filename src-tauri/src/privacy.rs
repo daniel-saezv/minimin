@@ -41,7 +41,7 @@ mod tests {
     use super::*;
 
     fn app(process: &str, title: &str) -> ActiveApp {
-        ActiveApp { name: "x".into(), process: process.into(), title: title.into(), fullscreen: false }
+        ActiveApp { name: "x".into(), process: process.into(), title: title.into(), ..Default::default() }
     }
 
     #[test]

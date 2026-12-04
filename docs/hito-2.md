@@ -13,8 +13,8 @@ Como el instalador no está firmado, SmartScreen avisará: «Más información»
 
 ## Qué comprobar
 
-1. **Bienvenida.** A los dos segundos de abrirse aparece el bocadillo con los dos botones. Tras elegir, Coma da un saltito y explica que está aprendiendo a hablar.
-2. **Descarga.** Bajo Coma aparece una barrita que se va llenando. El icono de la bandeja dice «Coma · aprendiendo a hablar NN%». Son algo más de 1 GB.
+1. **Bienvenida.** Primero se elige si Coma debe arrancar con el ordenador. Después ofrece descargar el chat recomendado para el equipo e indica el tamaño. **Seguir sin chat** conserva los recordatorios y no inicia la descarga, ni siquiera al volver a abrir la app. Basta hacer clic en Coma para cambiar de idea.
+2. **Descarga.** Si eliges **Descargar**, bajo Coma aparece una barrita que se va llenando. El icono de la bandeja dice «Coma · aprendiendo a hablar NN%».
    - Cierra Minimin a mitad y vuelve a abrirlo: la descarga sigue donde estaba.
    - Al acabar, Coma dice «¡Ya sé hablar!».
 3. **Hablar.** Un clic en Coma abre el campo de texto. Escribe una pregunta y pulsa Intro: Coma se pone en modo punto y coma mientras piensa y la respuesta aparece escribiéndose. Puedes seguir preguntando; Esc o un clic fuera lo cierran.

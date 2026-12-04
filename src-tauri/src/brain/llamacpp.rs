@@ -33,10 +33,32 @@ struct Running {
     port: u16,
 }
 
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+struct Activity {
+    active: usize,
+    last_used: Instant,
+}
+
+struct RequestGuard<'a>(&'a Mutex<Activity>);
+
+impl Drop for RequestGuard<'_> {
+    fn drop(&mut self) {
+        let mut activity = self.0.lock().unwrap();
+        activity.active -= 1;
+        activity.last_used = Instant::now();
+    }
+}
+
 pub struct LlamaCppBrain {
     cfg: LlamaCppConfig,
     running: tokio::sync::Mutex<Option<Running>>,
-    last_used: Mutex<Instant>,
+    activity: Mutex<Activity>,
     http: reqwest::Client,
 }
 
@@ -45,7 +67,7 @@ impl LlamaCppBrain {
         Self {
             cfg,
             running: tokio::sync::Mutex::new(None),
-            last_used: Mutex::new(Instant::now()),
+            activity: Mutex::new(Activity { active: 0, last_used: Instant::now() }),
             http: reqwest::Client::builder()
                 .no_proxy()
                 .build()
@@ -53,10 +75,9 @@ impl LlamaCppBrain {
         }
     }
 
-    fn touch(&self) {
-        if let Ok(mut t) = self.last_used.lock() {
-            *t = Instant::now();
-        }
+    fn begin_request(&self) -> RequestGuard<'_> {
+        self.activity.lock().unwrap().active += 1;
+        RequestGuard(&self.activity)
     }
 
     /// Devuelve el puerto de un llama-server vivo, arrancándolo si hace falta.
@@ -98,30 +119,34 @@ impl LlamaCppBrain {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
-        let mut child = cmd
+        let child = cmd
             .spawn()
             .map_err(|e| BrainError::Engine(format!("no se pudo lanzar llama-server: {e}")))?;
         #[cfg(windows)]
         super::job::tie_to_app(&child);
+        // También se recoge el proceso si se cancela la espera de /health.
+        let mut running = Running { child, port };
 
         let health = format!("http://127.0.0.1:{port}/health");
         let deadline = Instant::now() + START_TIMEOUT;
         loop {
-            if let Ok(Some(status)) = child.try_wait() {
+            if let Some(status) = running.child.try_wait().map_err(|e| {
+                BrainError::Engine(format!("no se pudo consultar llama-server: {e}"))
+            })? {
                 return Err(BrainError::Engine(format!("llama-server se cerró al arrancar ({status})")));
             }
-            if let Ok(r) = self.http.get(&health).send().await {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if let Ok(r) = self.http.get(&health).timeout(remaining).send().await {
                 if r.status().is_success() {
                     break;
                 }
             }
             if Instant::now() > deadline {
-                let _ = child.kill();
                 return Err(BrainError::Engine("llama-server tardó demasiado en cargar el modelo".into()));
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        *guard = Some(Running { child, port });
+        *guard = Some(running);
         Ok(port)
     }
 
@@ -153,7 +178,7 @@ impl LlamaCppBrain {
             .body(body.to_string())
             .send()
             .await
-            .map_err(|e| BrainError::Engine(e.to_string()))?;
+            .map_err(|e| BrainError::Engine(format!("falló la solicitud a llama-server: {e}")))?;
         if !resp.status().is_success() {
             let status = resp.status();
             let text = resp.text().await.unwrap_or_default();
@@ -163,24 +188,25 @@ impl LlamaCppBrain {
         let mut parser = SseParser::default();
         let mut think = ThinkFilter::default();
         let mut started = false;
+        let mut output = |text: &str| {
+            let text = if started { text } else { text.trim_start() };
+            if !text.is_empty() {
+                started = true;
+                on_token(text);
+            }
+        };
+        let mut emit = |piece: &str| output(&think.push(piece));
         let mut stream = resp.bytes_stream();
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| BrainError::Engine(e.to_string()))?;
-            for piece in parser.push(&String::from_utf8_lossy(&chunk)) {
-                let mut text = think.push(&piece);
-                if !started {
-                    // Sin espacios ni saltos de línea al principio del bocadillo.
-                    text = text.trim_start().to_string();
-                    started = !text.is_empty();
-                }
-                if !text.is_empty() {
-                    on_token(&text);
-                }
-            }
-            if parser.done {
+            let chunk = chunk.map_err(|e| {
+                BrainError::Engine(format!("falló la lectura del stream de llama-server: {e}"))
+            })?;
+            if parser.push(&chunk, &mut emit).map_err(BrainError::Engine)? {
                 break;
             }
         }
+        parser.finish(emit).map_err(BrainError::Engine)?;
+        output(&think.finish());
         Ok(())
     }
 }
@@ -188,34 +214,28 @@ impl LlamaCppBrain {
 impl Brain for LlamaCppBrain {
     fn reply<'a>(&'a self, turns: Vec<Turn>, on_token: TokenSink<'a>) -> BoxFuture<'a, Result<(), BrainError>> {
         Box::pin(async move {
-            self.touch();
+            let _request = self.begin_request();
             let port = self.ensure_started().await?;
-            let result = self.stream_reply(port, turns, on_token).await;
-            self.touch();
-            result
+            self.stream_reply(port, turns, on_token).await
         })
     }
 
     fn idle_tick(&self) {
-        let idle = self.last_used.lock().map(|t| t.elapsed()).unwrap_or_default();
-        if idle < UNLOAD_AFTER {
-            return;
-        }
-        // Si está respondiendo justo ahora, no lo tocamos.
+        // Decidir y retirar el proceso bajo los mismos cerrojos: una petición
+        // nueva o bien protege este motor o bien arrancará el siguiente.
         if let Ok(mut guard) = self.running.try_lock() {
-            if let Some(mut r) = guard.take() {
-                let _ = r.child.kill();
-                let _ = r.child.wait();
+            let activity = self.activity.lock().unwrap();
+            if activity.active == 0 && activity.last_used.elapsed() >= UNLOAD_AFTER {
+                let old = guard.take();
+                drop(activity);
+                drop(old);
             }
         }
     }
 
     fn shutdown(&self) {
         if let Ok(mut guard) = self.running.try_lock() {
-            if let Some(mut r) = guard.take() {
-                let _ = r.child.kill();
-                let _ = r.child.wait();
-            }
+            *guard = None;
         }
     }
 }
@@ -260,6 +280,39 @@ mod tests {
     use super::*;
     use crate::brain::Role;
 
+    #[tokio::test]
+    async fn idle_tick_waits_for_all_requests_and_restarts_timeout_after_cancellation() {
+        let exe = std::env::current_exe().unwrap();
+        let brain = LlamaCppBrain::new(LlamaCppConfig {
+            server_exe: exe.clone(),
+            model: exe.clone(),
+            context: 0,
+            threads: None,
+            gpu: false,
+        });
+        let mut running = brain.running.lock().await;
+        // Proceso de prueba, sin modelo ni dependencia de comandos del sistema.
+        let child = Command::new(exe).arg("--list").stdout(Stdio::null()).spawn().unwrap();
+        *running = Some(Running { child, port: 0 });
+        let streaming = brain.begin_request();
+        let mut queued = brain.reply(vec![], Box::new(|_| {}));
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        assert_eq!(brain.activity.lock().unwrap().active, 2);
+        drop(queued);
+        drop(running);
+
+        brain.activity.lock().unwrap().last_used = Instant::now() - UNLOAD_AFTER;
+        brain.idle_tick();
+        assert!(brain.running.lock().await.is_some());
+        drop(streaming);
+        brain.idle_tick();
+        assert!(brain.running.lock().await.is_some());
+
+        brain.activity.lock().unwrap().last_used = Instant::now() - UNLOAD_AFTER;
+        brain.idle_tick();
+        assert!(brain.running.lock().await.is_none());
+    }
+
     /// Prueba real: necesita `MINIMIN_LLAMA_DIR` (carpeta con llama-server)
     /// y `MINIMIN_MODEL` (ruta al .gguf). La ejecuta la CI.
     const CONTEXT_QUESTION: &str = "¿Me lo resumes en una frase?";
@@ -270,7 +323,7 @@ mod tests {
             name: "Microsoft Outlook".into(),
             process: "outlook.exe".into(),
             title: "Re: Cambio de fecha de la entrega".into(),
-            fullscreen: false,
+            ..Default::default()
         };
         let extra = crate::context::Extra {
             clipboard: Some(

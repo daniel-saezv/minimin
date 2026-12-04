@@ -24,27 +24,28 @@ impl Extra {
 pub fn tidy(text: &str) -> Option<String> {
     let mut out = String::new();
     let mut blank = false;
+    let mut remaining = MAX_CHARS;
     for line in text.lines().map(str::trim_end) {
-        if line.trim().is_empty() {
-            if !blank && !out.is_empty() {
-                out.push('\n');
-            }
+        if line.is_empty() {
             blank = true;
             continue;
         }
+        let (separator, line) = if out.is_empty() {
+            ("", line.trim_start())
+        } else {
+            (if blank { "\n\n" } else { "\n" }, line)
+        };
+        for ch in separator.chars().chain(line.chars()) {
+            if remaining == 0 {
+                out.push_str(" […]");
+                return Some(out);
+            }
+            out.push(ch);
+            remaining -= 1;
+        }
         blank = false;
-        out.push_str(line);
-        out.push('\n');
     }
-    let out = out.trim();
-    if out.is_empty() {
-        return None;
-    }
-    let mut cut: String = out.chars().take(MAX_CHARS).collect();
-    if cut.len() < out.len() {
-        cut.push_str(" […]");
-    }
-    Some(cut)
+    (!out.is_empty()).then_some(out)
 }
 
 /// El mensaje que recibe el modelo: el contexto primero y la pregunta al final.
@@ -72,9 +73,11 @@ pub fn compose(app: Option<&ActiveApp>, extra: &Extra, question: &str) -> String
 
 /// Vista previa corta para el botón "Usar lo copiado".
 pub fn preview(text: &str) -> String {
-    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut p: String = one_line.chars().take(40).collect();
-    if p.len() < one_line.len() {
+    let mut chars = text.split_whitespace().enumerate().flat_map(|(i, word)| {
+        (i != 0).then_some(' ').into_iter().chain(word.chars())
+    });
+    let mut p: String = chars.by_ref().take(40).collect();
+    if chars.next().is_some() {
         p.push('…');
     }
     p
@@ -85,7 +88,7 @@ mod tests {
     use super::*;
 
     fn app() -> ActiveApp {
-        ActiveApp { name: "Word".into(), process: "winword.exe".into(), title: "Informe.docx".into(), fullscreen: false }
+        ActiveApp { name: "Word".into(), process: "winword.exe".into(), title: "Informe.docx".into(), ..Default::default() }
     }
 
     #[test]

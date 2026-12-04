@@ -18,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 
-use super::{ActiveApp, ForegroundSensor};
+use super::{ActiveApp, ForegroundSensor, WindowId};
 
 static LAST: AtomicIsize = AtomicIsize::new(0);
 static LISTENER: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
@@ -73,40 +73,51 @@ impl WindowsForeground {
     }
 }
 
-#[cfg(test)]
-pub fn remember(hwnd: HWND) {
-    LAST.store(hwnd.0 as isize, Ordering::Relaxed);
-}
-
-pub fn last_window() -> Option<HWND> {
-    let raw = LAST.load(Ordering::Relaxed);
-    let hwnd = HWND(raw as *mut c_void);
-    (raw != 0 && unsafe { IsWindow(Some(hwnd)) }.as_bool() && unsafe { IsWindowVisible(hwnd) }.as_bool()).then_some(hwnd)
-}
-
 impl ForegroundSensor for WindowsForeground {
     fn on_change(&self, f: Box<dyn Fn() + Send + Sync>) {
         let _ = LISTENER.set(f);
     }
 
     fn active(&self) -> Option<ActiveApp> {
-        let hwnd = last_window()?;
-        let title = window_title(hwnd);
-        let mut pid = 0u32;
-        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-        let exe = process_path(pid)?;
-        let name = cached_name(&exe).unwrap_or_else(|| {
-            std::path::Path::new(&exe)
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        });
-        let process = std::path::Path::new(&exe)
-            .file_name()
-            .map(|s| s.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        Some(ActiveApp { name, process, title, fullscreen: is_fullscreen(hwnd) })
+        describe(HWND(LAST.load(Ordering::Relaxed) as *mut c_void))
     }
+}
+
+#[cfg(test)]
+pub(super) fn remember(hwnd: HWND) {
+    LAST.store(hwnd.0 as isize, Ordering::Relaxed);
+}
+
+pub(super) fn inspect_target(id: WindowId) -> Option<ActiveApp> {
+    if LAST.load(Ordering::Relaxed) != id.hwnd {
+        return None;
+    }
+    describe(HWND(id.hwnd as *mut c_void))
+}
+
+fn describe(hwnd: HWND) -> Option<ActiveApp> {
+    if hwnd.is_invalid() || !unsafe { IsWindow(Some(hwnd)) }.as_bool() || !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+        return None;
+    }
+    let title = window_title(hwnd);
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid == 0 || pid == unsafe { GetCurrentProcessId() } {
+        return None;
+    }
+    let exe = process_path(pid)?;
+    let name = cached_name(&exe).unwrap_or_else(|| {
+        std::path::Path::new(&exe)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    });
+    let process = std::path::Path::new(&exe)
+        .file_name()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let window = (!title.is_empty() && !process.is_empty()).then_some(WindowId { hwnd: hwnd.0 as isize, pid });
+    Some(ActiveApp { name, process, title, window, fullscreen: is_fullscreen(hwnd) })
 }
 
 fn window_title(hwnd: HWND) -> String {
@@ -114,8 +125,13 @@ fn window_title(hwnd: HWND) -> String {
     if len <= 0 {
         return String::new();
     }
-    let mut buf = vec![0u16; len as usize + 1];
+    // Deja espacio para detectar que el título creció entre las dos lecturas:
+    // una marca de navegación privada podría estar justo en el sufijo truncado.
+    let mut buf = vec![0u16; len as usize + 2];
     let n = unsafe { GetWindowTextW(hwnd, &mut buf) };
+    if n > len {
+        return String::new();
+    }
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 

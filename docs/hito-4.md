@@ -23,3 +23,4 @@ Coma ya no solo responde: duerme, se despierta, pasea, bosteza de noche y te pro
 - El paseo mueve la ventana 1,5 s a 30 fps y vuelve a quedarse quieta: en reposo el coste sigue siendo cero.
 - La pantalla completa se detecta con el mismo aviso del sistema que la app activa: sin sondeo.
 - Las exclusiones se guardan en `settings.json` (`excluded_apps`).
+- Si los ajustes no se pueden leer, Coma no ofrece leer ventanas ni sobrescribe tus exclusiones. Solo **Restablecer ajustes** crea una copia del archivo anterior y vuelve a la configuración inicial; después hay que volver a elegir las apps excluidas.
