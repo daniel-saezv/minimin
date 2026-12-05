@@ -9,6 +9,7 @@ pub mod calendario;
 pub mod capturas;
 pub mod descargas;
 pub mod dia;
+pub mod internet;
 pub mod memoria;
 pub mod portapapeles;
 pub mod pregunta;
@@ -66,6 +67,7 @@ static ALL: &[&dyn Recipe] = &[
     &calendario::Calendario,
     &dia::Dia,
     &buscar::Buscar,
+    &internet::Internet,
 ];
 
 /// Tras la bienvenida: cada receta con vigilante empieza a mirar lo suyo.

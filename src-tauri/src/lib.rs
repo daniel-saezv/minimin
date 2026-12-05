@@ -23,6 +23,7 @@ mod facturas;
 mod ical;
 mod tray;
 mod voz;
+mod web;
 
 use tauri::Manager;
 use tauri_plugin_autostart::MacosLauncher;

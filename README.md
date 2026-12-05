@@ -10,8 +10,9 @@ Qué te deja hecho:
 - **Recuerda** (fase 2): recordatorios dichos en español, tu calendario (solo lectura, por su dirección iCal), aviso con «Unirme» antes de cada reunión, buenos días y cierre del día.
 - **Encuentra** (fase 3): archivos y webs por palabras o por significado.
 - **Escucha** (fase 4): háblale desde el Hilo; te lee las respuestas.
+- **Busca en internet** (fase 5) cuando la pregunta lo necesita, y te contesta citando las fuentes. También el tiempo.
 
-- 100% local: la IA corre en tu equipo; sin cuentas, sin API keys y sin servidores. La única red es descargar los modelos y, si lo conectas, leer tu calendario.
+- La IA corre en tu equipo; sin cuentas, sin API keys y sin servidores propios. La red se usa para descargar los modelos, leer tu calendario si lo conectas y, si no lo desactivas, buscar en internet (solo sale la consulta).
 - Pensado para portátiles normales sin GPU dedicada.
 - Windows y macOS como objetivo principal; Linux (X11) en lo posible.
 
@@ -26,7 +27,7 @@ npm install
 npm run tauri dev
 ```
 
-Cómo probar cada hito: [docs/hito-1.md](docs/hito-1.md) a [docs/hito-5.md](docs/hito-5.md). Desde el replanteamiento, cada fase tiene su guía: [fase 0](docs/fase-0.md), [fase 1](docs/fase-1.md), [fase 2](docs/fase-2.md), [fase 3](docs/fase-3.md) y [fase 4](docs/fase-4.md).
+Cómo probar cada hito: [docs/hito-1.md](docs/hito-1.md) a [docs/hito-5.md](docs/hito-5.md). Desde el replanteamiento, cada fase tiene su guía: [fase 0](docs/fase-0.md), [fase 1](docs/fase-1.md), [fase 2](docs/fase-2.md), [fase 3](docs/fase-3.md), [fase 4](docs/fase-4.md) y [fase 5](docs/fase-5.md).
 
 ## Modelos
 

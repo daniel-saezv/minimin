@@ -397,8 +397,13 @@ impl Recipe for Buscar {
         ID
     }
 
-    fn act<'a>(&'a self, _app: &'a AppHandle, card: &'a Card, action: &'a str) -> BoxFuture<'a, Outcome> {
+    fn act<'a>(&'a self, app: &'a AppHandle, card: &'a Card, action: &'a str) -> BoxFuture<'a, Outcome> {
         Box::pin(async move {
+            if action == "web" {
+                let q = card.data["query"].as_str().unwrap_or_default().to_string();
+                super::internet::search_on(app, card.id, &q).await;
+                return Outcome::Keep;
+            }
             let items = card.data["items"].as_array().cloned().unwrap_or_default();
             let (verb, i) = action.split_once(':').unwrap_or((action, "0"));
             let Some(item) = i.parse::<usize>().ok().and_then(|i| items.get(i)) else { return Outcome::Close };
@@ -454,6 +459,10 @@ pub async fn find(app: AppHandle, query: String) {
         actions.push(Action::main("reveal:0", "Ver el primero en su carpeta"));
     }
     actions.push(Action::other("ok", "Vale"));
+    // Nada en tu equipo: quizá está en internet.
+    if found.is_empty() && settings::load(&app).web {
+        actions.insert(0, Action::main("web", "Buscar en internet"));
+    }
     cards::push(
         &app,
         Card {
@@ -469,7 +478,7 @@ pub async fn find(app: AppHandle, query: String) {
             lines,
             line_actions,
             actions,
-            data: json!({ "items": items }),
+            data: json!({ "items": items, "query": query }),
             quiet: true,
             expires: Some(now + 2 * 3600),
             ..Default::default()

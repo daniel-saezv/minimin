@@ -62,6 +62,9 @@ pub struct Card {
     /// Coma está trabajando en ella (pensando o haciendo).
     #[serde(default)]
     pub busy: bool,
+    /// Qué está haciendo mientras trabaja («Buscando en internet…»).
+    #[serde(default)]
+    pub status: Option<String>,
     /// Algo salió mal al hacerla; se enseña bajo el título.
     #[serde(default)]
     pub error: Option<String>,

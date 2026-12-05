@@ -1,0 +1,34 @@
+name: Sondeo de buscadores
+
+# Rápido y sin compilar: qué buscadores responden desde un runner de GitHub
+# y con qué HTML (lo sube como artefacto).
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/sondeo-buscadores.ps1
+
+permissions:
+  contents: read
+
+jobs:
+  sondeo:
+    runs-on: windows-latest
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - name: Descargar código
+        shell: bash
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: git clone --depth 1 --branch "$BRANCH" "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git" .
+      - name: Sondear
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force sondeo | Out-Null
+          ./scripts/sondeo-buscadores.ps1 | Tee-Object -FilePath sondeo/resumen.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sondeo
+          path: sondeo/
+          retention-days: 3

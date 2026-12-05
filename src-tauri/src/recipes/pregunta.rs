@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
 use super::{Outcome, Recipe};
+use crate::brain::llm::Llm;
 use crate::brain::{BoxFuture, BrainError, Turn, SYSTEM_PROMPT};
 use crate::cards::{self, Action, Card};
 use crate::coma::{pet_state, Coma};
@@ -33,7 +34,7 @@ impl Recipe for Pregunta {
         "pregunta"
     }
 
-    fn act<'a>(&'a self, _app: &'a AppHandle, card: &'a Card, action: &'a str) -> BoxFuture<'a, Outcome> {
+    fn act<'a>(&'a self, app: &'a AppHandle, card: &'a Card, action: &'a str) -> BoxFuture<'a, Outcome> {
         Box::pin(async move {
             match action {
                 "copy" => match super::portapapeles::copy(&card.body) {
@@ -44,6 +45,11 @@ impl Recipe for Pregunta {
                     Ok(()) => Outcome::Keep,
                     Err(e) => Outcome::Fail(e),
                 },
+                // «Buscar en internet»: la misma tarjeta pasa a buscar.
+                "web" => {
+                    super::internet::search_on(app, card.id, &card.title).await;
+                    Outcome::Keep
+                }
                 _ => Outcome::Close,
             }
         })
@@ -52,7 +58,22 @@ impl Recipe for Pregunta {
 
 /// Crea la tarjeta de la pregunta y va escribiendo la respuesta en ella.
 pub async fn ask(app: AppHandle, question: String, fresh: Extra, active: Option<ActiveApp>) {
+    // ¿Hace falta internet? Lo deciden reglas y el buscador de significado,
+    // nunca el modelo. Si dudan, la tarjeta ofrece «Buscar en internet».
+    let mut offer = false;
+    if crate::settings::load(&app).web {
+        pet_state(&app, "thinking");
+        match super::internet::decide(&app, &question, &fresh).await {
+            super::internet::Decision::Web(target) => return super::internet::ask(app, question, target).await,
+            super::internet::Decision::Local { offer: o } => offer = o,
+        }
+    }
     let coma = app.state::<Coma>();
+    // Sin cerebro todavía, lo que haya en internet es mejor que nada.
+    if offer && coma.brains.writer().is_none() {
+        let q = crate::web::decidir::query(&question);
+        return super::internet::ask(app, question, super::internet::Target::Search(q)).await;
+    }
     let Some(llm) = coma.brains.writer().cloned() else {
         let pct = coma.learning();
         cards::push(
@@ -118,23 +139,7 @@ pub async fn ask(app: AppHandle, question: String, fresh: Extra, active: Option<
         last.content = context::compose(active.as_ref(), &extra, &question);
     }
 
-    pet_state(&app, "thinking");
-    let mut first = true;
-    let tok_app = app.clone();
-    let result = llm
-        .stream(
-            &msgs,
-            Box::new(move |t: &str| {
-                if first {
-                    first = false;
-                    pet_state(&tok_app, "talking");
-                }
-                let t = t.to_string();
-                cards::update(&tok_app, id, |c| c.body.push_str(&t));
-            }),
-        )
-        .await;
-    pet_state(&app, "idle");
+    let result = stream_into(&app, id, &llm, &msgs).await;
 
     let mut h = HISTORY.lock().unwrap();
     h.last = Some(Instant::now());
@@ -146,6 +151,9 @@ pub async fn ask(app: AppHandle, question: String, fresh: Extra, active: Option<
                 c.busy = false;
                 c.body = answer;
                 c.actions = vec![Action::main("ok", "Vale"), Action::other("copy", "Copiar"), Action::other("speak", "Leer en voz alta")];
+                if offer {
+                    c.actions.insert(1, Action::other("web", "Buscar en internet"));
+                }
             });
         }
         Err(e) => {
@@ -162,4 +170,48 @@ pub async fn ask(app: AppHandle, question: String, fresh: Extra, active: Option<
             });
         }
     }
+}
+
+/// Va escribiendo la respuesta en la tarjeta según llega. Coma piensa
+/// mientras espera y «habla» en cuanto llega el primer trozo.
+pub async fn stream_into(app: &AppHandle, id: u64, llm: &Llm, msgs: &[Turn]) -> Result<String, BrainError> {
+    pet_state(app, "thinking");
+    let mut first = true;
+    let tok_app = app.clone();
+    let result = llm
+        .stream(
+            msgs,
+            Box::new(move |t: &str| {
+                let start = first;
+                if first {
+                    first = false;
+                    pet_state(&tok_app, "talking");
+                }
+                let t = t.to_string();
+                cards::update(&tok_app, id, |c| {
+                    if start {
+                        c.status = None;
+                    }
+                    c.body.push_str(&t);
+                });
+            }),
+        )
+        .await;
+    pet_state(app, "idle");
+    result
+}
+
+/// Apunta una pregunta y su respuesta en la conversación (para que «¿y
+/// mañana?» tenga contexto), aunque la contestara otra receta.
+pub fn remember(question: &str, answer: &str) {
+    let mut h = HISTORY.lock().unwrap();
+    if h.last.is_some_and(|t| t.elapsed() > FORGET_AFTER) {
+        h.turns.clear();
+        h.extra = Extra::default();
+    }
+    h.turns.push(Turn::user(question));
+    h.turns.push(Turn::assistant(answer));
+    let skip = h.turns.len().saturating_sub(MAX_TURNS);
+    h.turns.drain(..skip);
+    h.last = Some(Instant::now());
 }

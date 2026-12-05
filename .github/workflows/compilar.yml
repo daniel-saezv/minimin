@@ -101,6 +101,13 @@ jobs:
           export MINIMIN_LLAMA_DIR="$PWD/binaries/llama"
           cargo test recipes::buscar::tests -- --include-ignored --nocapture | tee buscar.log
           { echo '### Buscar: qué encuentra Coma'; grep -E '^(EVAL|  fallo)' buscar.log | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Internet (buscar, leer, decidir cuándo, el tiempo)
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          export MINIMIN_LLAMA_DIR="$PWD/binaries/llama"
+          cargo test web:: -- --include-ignored --nocapture --test-threads=1 | tee web.log
+          { echo '### Internet: qué encuentra y qué contesta Coma'; grep -E '^(WEB|LEER|TIEMPO|RESPUESTA|EVAL|  fallo|  dudosa|  .*margen|    |  [0-9] ·|  - )' web.log | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
       - name: SQLite de Windows (historial del navegador)
         working-directory: src-tauri
         run: cargo test historial
