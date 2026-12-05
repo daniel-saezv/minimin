@@ -1,6 +1,8 @@
-//! Buscar sin cuentas ni claves: DuckDuckGo en su versión HTML (y la
-//! «lite» si la primera falla) y, como último recurso, el buscador de
-//! Wikipedia. Solo sale la consulta; nada de lo copiado ni de tu pantalla.
+//! Buscar sin cuentas ni claves, con las versiones web de buscadores
+//! públicos, por orden: DuckDuckGo, Brave Search, Yahoo y, como último
+//! recurso, el buscador de Wikipedia. Si uno no contesta (o pide demostrar
+//! que eres humano), se salta un rato y se usa el siguiente. Solo sale la
+//! consulta; nada de lo copiado ni de tu pantalla.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -81,9 +83,52 @@ pub fn parse_ddg_html(html: &str) -> Vec<Hit> {
     parse_anchors(html, "result__a", "result__snippet")
 }
 
-/// Resultados de lite.duckduckgo.com: `a.result-link` y `td.result-snippet`.
-pub fn parse_ddg_lite(html: &str) -> Vec<Hit> {
-    parse_anchors(html, "result-link", "result-snippet")
+/// Resultados de Brave Search: cada `div.snippet[data-type=web]`. El
+/// enlace pasa por su redirección (`/go/v1/…`), que se resuelve al leer la
+/// página; hasta entonces, la dirección que enseña (`cite`).
+pub fn parse_brave(html: &str) -> Vec<Hit> {
+    let mut hits: Vec<Hit> = Vec::new();
+    for part in html.split("data-type=\"web\"").skip(1) {
+        let Some(a) = part.find("<a ") else { continue };
+        let tag_end = part[a..].find('>').map(|e| a + e).unwrap_or(part.len());
+        let Some(href) = attr(&part[a + 1..tag_end], "href") else { continue };
+        let url = if href.starts_with('/') { format!("https://search.brave.com{href}") } else { href };
+        let title = between(part, "search-snippet-title", "</div>")
+            .map(|t| inline_text(t.split_once('>').map(|x| x.1).unwrap_or(t)))
+            .unwrap_or_default();
+        let snippet = between(part, "class=\"content", "</div>").map(|t| inline_text(t.split_once('>').map(|x| x.1).unwrap_or(t))).unwrap_or_default();
+        if !title.is_empty() && url.starts_with("http") && !hits.iter().any(|h| h.url == url) {
+            hits.push(Hit { title, url, snippet });
+        }
+    }
+    hits
+}
+
+/// Resultados de Yahoo (de Bing por debajo): cada `div.algo`, con la
+/// dirección real dentro de su redirección (`…/RU=<url>/RK=…`).
+pub fn parse_yahoo(html: &str) -> Vec<Hit> {
+    let mut hits: Vec<Hit> = Vec::new();
+    for part in html.split("algo-sr").skip(1) {
+        let Some(i) = part.find("/RU=") else { continue };
+        let enc = part[i + 4..].split("/RK=").next().unwrap_or_default();
+        let url = decode(enc);
+        let title = between(part, "<h3", "</h3>").map(|t| inline_text(t.split_once('>').map(|x| x.1).unwrap_or(t))).unwrap_or_default();
+        let snippet = between(part, "compText", "</div>").map(|t| inline_text(t.split_once('>').map(|x| x.1).unwrap_or(t))).unwrap_or_default();
+        // Las fechas de Yahoo van delante: «Jan 22, 2026 · …».
+        let snippet = snippet.split_once(" · ").filter(|(d, _)| d.len() < 16 && d.chars().any(|c| c.is_ascii_digit())).map(|(_, r)| r.trim().to_string()).unwrap_or(snippet);
+        let ok = url.starts_with("http") && !url.contains("yahoo.com") && !url.contains("bing.com/aclick");
+        if ok && !title.is_empty() && !hits.iter().any(|h| h.url == url) {
+            hits.push(Hit { title, url, snippet });
+        }
+    }
+    hits
+}
+
+/// El trozo entre la primera aparición de `from` y el siguiente `to`.
+fn between<'a>(s: &'a str, from: &str, to: &str) -> Option<&'a str> {
+    let i = s.find(from)? + from.len();
+    let j = s[i..].find(to)?;
+    Some(&s[i..i + j])
 }
 
 /// Recorre las etiquetas y empareja cada enlace de resultado con el
@@ -157,73 +202,102 @@ async fn polite() {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Engine {
     DuckDuckGo,
-    DuckDuckGoLite,
+    Brave,
+    Yahoo,
     Wikipedia,
 }
 
 impl Engine {
     pub fn name(self) -> &'static str {
         match self {
-            Engine::DuckDuckGo | Engine::DuckDuckGoLite => "DuckDuckGo",
+            Engine::DuckDuckGo => "DuckDuckGo",
+            Engine::Brave => "Brave",
+            Engine::Yahoo => "Yahoo",
             Engine::Wikipedia => "Wikipedia",
         }
     }
 }
 
-async fn ddg(client: &reqwest::Client, url: &str, query: &str) -> Result<String, String> {
-    polite().await;
-    let resp = client
-        .post(url)
-        .header("content-type", "application/x-www-form-urlencoded")
-        .header("accept-language", "es-ES,es;q=0.9")
-        .header("referer", url)
-        .body(format!("q={}&kl=es-es", encode(query)))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+/// Un buscador que falla se salta este rato (no se le insiste).
+const REST: Duration = Duration::from_secs(20 * 60);
+static RESTING: Mutex<Vec<(Engine, Instant)>> = Mutex::new(Vec::new());
+
+fn resting(e: Engine) -> bool {
+    RESTING.lock().unwrap().iter().any(|(x, until)| *x == e && *until > Instant::now())
+}
+
+fn rest(e: Engine) {
+    let mut r = RESTING.lock().unwrap();
+    r.retain(|(x, until)| *x != e && *until > Instant::now());
+    r.push((e, Instant::now() + REST));
+}
+
+fn ok(e: Engine) {
+    RESTING.lock().unwrap().retain(|(x, _)| *x != e);
+}
+
+async fn get(client: &reqwest::Client, url: &str) -> Result<String, String> {
+    let resp = client.get(url).header("accept-language", "es-ES,es;q=0.9").header("accept", "text/html").send().await.map_err(|e| e.to_string())?;
     let status = resp.status();
-    // 202: «demasiadas consultas», un bloqueo suave que se pasa solo.
     if status.as_u16() != 200 {
-        return Err(format!("DuckDuckGo respondió {status}"));
+        return Err(format!("respondió {status}"));
     }
     resp.text().await.map_err(|e| e.to_string())
+}
+
+/// Pide resultados a un buscador concreto.
+pub async fn ask_engine(client: &reqwest::Client, engine: Engine, query: &str) -> Result<Vec<Hit>, String> {
+    let q = encode(query);
+    match engine {
+        Engine::DuckDuckGo => {
+            polite().await;
+            let resp = client
+                .post("https://html.duckduckgo.com/html/")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("accept-language", "es-ES,es;q=0.9")
+                .header("referer", "https://html.duckduckgo.com/")
+                .body(format!("q={q}&kl=es-es"))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            // 202: «demasiadas consultas» o el reto de «demuestra que eres humano».
+            if resp.status().as_u16() != 200 {
+                return Err(format!("respondió {}", resp.status()));
+            }
+            Ok(parse_ddg_html(&resp.text().await.map_err(|e| e.to_string())?))
+        }
+        Engine::Brave => Ok(parse_brave(&get(client, &format!("https://search.brave.com/search?q={q}&source=web")).await?)),
+        Engine::Yahoo => Ok(parse_yahoo(&get(client, &format!("https://search.yahoo.com/search?p={q}")).await?)),
+        Engine::Wikipedia => {
+            // Wikipedia no entiende preguntas: solo las palabras importantes.
+            let url = format!("https://es.wikipedia.org/w/api.php?action=query&list=search&format=json&utf8=1&srlimit=5&srsearch={}", encode(&super::keywords(query)));
+            Ok(parse_wikipedia(&get(client, &url).await?))
+        }
+    }
 }
 
 /// Busca y devuelve hasta `max` resultados, con el buscador que respondió.
 pub async fn search(client: &reqwest::Client, query: &str, max: usize) -> Result<(Engine, Vec<Hit>), String> {
     let mut errors = Vec::new();
-    match ddg(client, "https://html.duckduckgo.com/html/", query).await {
-        Ok(html) => {
-            let hits = parse_ddg_html(&html);
-            if !hits.is_empty() {
-                return Ok((Engine::DuckDuckGo, hits.into_iter().take(max).collect()));
-            }
-            errors.push("DuckDuckGo sin resultados".to_string());
+    for engine in [Engine::DuckDuckGo, Engine::Brave, Engine::Yahoo, Engine::Wikipedia] {
+        // Wikipedia siempre se intenta: es el último recurso.
+        if engine != Engine::Wikipedia && resting(engine) {
+            continue;
         }
-        Err(e) => errors.push(e),
-    }
-    match ddg(client, "https://lite.duckduckgo.com/lite/", query).await {
-        Ok(html) => {
-            let hits = parse_ddg_lite(&html);
-            if !hits.is_empty() {
-                return Ok((Engine::DuckDuckGoLite, hits.into_iter().take(max).collect()));
+        match ask_engine(client, engine, query).await {
+            Ok(hits) if !hits.is_empty() => {
+                ok(engine);
+                return Ok((engine, hits.into_iter().take(max).collect()));
             }
-            errors.push("DuckDuckGo lite sin resultados".to_string());
-        }
-        Err(e) => errors.push(e),
-    }
-    // Wikipedia no entiende preguntas: solo las palabras importantes.
-    let url = format!("https://es.wikipedia.org/w/api.php?action=query&list=search&format=json&utf8=1&srlimit={max}&srsearch={}", encode(&super::keywords(query)));
-    match client.get(url).send().await {
-        Ok(r) if r.status().is_success() => {
-            let hits = parse_wikipedia(&r.text().await.unwrap_or_default());
-            if !hits.is_empty() {
-                return Ok((Engine::Wikipedia, hits));
+            Ok(_) => {
+                rest(engine);
+                errors.push(format!("{}: sin resultados", engine.name()));
             }
-            errors.push("Wikipedia sin resultados".into());
+            Err(e) => {
+                rest(engine);
+                errors.push(format!("{}: {e}", engine.name()));
+            }
         }
-        Ok(r) => errors.push(format!("Wikipedia respondió {}", r.status())),
-        Err(e) => errors.push(e.to_string()),
     }
     Err(errors.join("; "))
 }
@@ -231,8 +305,9 @@ pub async fn search(client: &reqwest::Client, query: &str, max: usize) -> Result
 /// Tope de lo que se descarga de una página: las noticias caben de sobra.
 const MAX_PAGE: usize = 1_500_000;
 
-/// Descarga una página HTML (o texto). `None` si no es texto o no llega.
-pub async fn fetch(client: &reqwest::Client, url: &str) -> Option<String> {
+/// Descarga una página HTML (o texto) y dice dónde acabó (tras las
+/// redirecciones). `None` si no es texto o no llega.
+pub async fn fetch(client: &reqwest::Client, url: &str) -> Option<(String, String)> {
     use futures_util::StreamExt;
     let resp = client.get(url).header("accept-language", "es-ES,es;q=0.9").header("accept", "text/html,text/plain;q=0.9").send().await.ok()?;
     if !resp.status().is_success() {
@@ -243,6 +318,7 @@ pub async fn fetch(client: &reqwest::Client, url: &str) -> Option<String> {
         return None;
     }
     let latin1 = ct.contains("iso-8859-1") || ct.contains("windows-1252");
+    let final_url = resp.url().to_string();
     let mut body = Vec::new();
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
@@ -252,7 +328,8 @@ pub async fn fetch(client: &reqwest::Client, url: &str) -> Option<String> {
             break;
         }
     }
-    Some(if latin1 { body.iter().map(|&b| b as char).collect() } else { String::from_utf8_lossy(&body).into_owned() })
+    let text = if latin1 { body.iter().map(|&b| b as char).collect() } else { String::from_utf8_lossy(&body).into_owned() };
+    Some((final_url, text))
 }
 
 /// «elpais.com» de «https://www.elpais.com/x».
@@ -286,11 +363,22 @@ mod tests {
     }
 
     #[test]
-    fn reads_duckduckgo_lite() {
-        let html = r#"<table><tr><td>1.&nbsp;</td><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fes.wikipedia.org%2Fwiki%2FRust&amp;rut=x" class='result-link'>Rust - Wikipedia</a></td></tr>
-<tr><td></td><td class='result-snippet'>Rust es un lenguaje de <b>programación</b>.</td></tr></table>"#;
-        let hits = parse_ddg_lite(html);
-        assert_eq!(hits, vec![Hit { title: "Rust - Wikipedia".into(), url: "https://es.wikipedia.org/wiki/Rust".into(), snippet: "Rust es un lenguaje de programación.".into() }]);
+    fn reads_brave() {
+        let hits = parse_brave(include_str!("fixtures/brave.html"));
+        assert_eq!(hits.len(), 2, "{hits:?}");
+        assert_eq!(hits[0].title, "Horarios y precios - Museo Nacional del Prado");
+        assert!(hits[0].url.starts_with("https://search.brave.com/go/v1/"));
+        assert!(hits[0].snippet.contains("Domingos y festivos: de 10:00 a 19:00 h"), "{}", hits[0].snippet);
+    }
+
+    #[test]
+    fn reads_yahoo() {
+        let hits = parse_yahoo(include_str!("fixtures/yahoo.html"));
+        assert_eq!(hits.len(), 2, "{hits:?}");
+        assert_eq!(hits[0].url, "https://www.miradormadrid.com/horarios-museo-del-prado/");
+        assert_eq!(hits[0].title, "Museo del Prado 2026: horarios, precios y entrada gratis");
+        assert!(hits[0].snippet.starts_with("Horarios del Museo del Prado 2026"), "{}", hits[0].snippet);
+        assert_eq!(hits[1].url, "https://prado-museum-madrid.com/es/horario-de-apertura/");
     }
 
     #[test]
@@ -315,15 +403,24 @@ mod tests {
     async fn real_search() {
         let c = client();
         for q in ["precio de la luz hoy", "quién es Ada Lovelace", "horario Museo del Prado"] {
-            let t0 = Instant::now();
-            match search(&c, q, 5).await {
-                Ok((engine, hits)) => {
-                    println!("WEB «{q}» · {} · {} resultados · {:.1}s", engine.name(), hits.len(), t0.elapsed().as_secs_f32());
-                    for h in hits.iter().take(3) {
-                        println!("  - {} · {}", h.title, site(&h.url));
+            for e in [Engine::DuckDuckGo, Engine::Brave, Engine::Yahoo, Engine::Wikipedia] {
+                let t0 = Instant::now();
+                match ask_engine(&c, e, q).await {
+                    Ok(hits) => {
+                        println!("WEB {} «{q}» · {} resultados · {:.1}s", e.name(), hits.len(), t0.elapsed().as_secs_f32());
+                        for h in hits.iter().take(2) {
+                            println!("  - {} · {} · {}", h.title, site(&h.url), crate::text::clip(&h.snippet, 80));
+                        }
                     }
+                    Err(err) => println!("WEB {} «{q}» falló: {err}", e.name()),
                 }
-                Err(e) => println!("WEB «{q}» falló: {e}"),
+            }
+        }
+        // La redirección de Brave lleva a la página de verdad.
+        if let Ok(hits) = ask_engine(&c, Engine::Brave, "museo del prado").await {
+            if let Some(h) = hits.first() {
+                let got = fetch(&c, &h.url).await.map(|(u, html)| (u, html.len()));
+                println!("WEB Brave redirección: {} → {:?}", &h.url[..40.min(h.url.len())], got);
             }
         }
     }

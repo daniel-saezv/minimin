@@ -134,16 +134,27 @@ async fn pick(query: &str, pages: Vec<(Hit, Option<extraer::Page>)>, emb: Option
     out
 }
 
-async fn read_pages(client: &reqwest::Client, hits: &[Hit]) -> Vec<Option<extraer::Page>> {
-    join_all(hits.iter().map(|h| async move { buscador::fetch(client, &h.url).await.map(|html| extraer::page(&html)) })).await
+/// Lee las páginas a la vez. Cada resultado se queda con la dirección a la
+/// que llevó de verdad (Brave pasa por su redirección).
+async fn read_pages(client: &reqwest::Client, hits: Vec<Hit>) -> Vec<(Hit, Option<extraer::Page>)> {
+    join_all(hits.into_iter().map(|mut h| async move {
+        let page = buscador::fetch(client, &h.url).await.map(|(url, html)| {
+            h.url = url;
+            extraer::page(&html)
+        });
+        (h, page)
+    }))
+    .await
 }
 
 /// Busca, lee y elige. `Err` si no hay red o ningún buscador responde.
 pub async fn gather(client: &reqwest::Client, query: &str, emb: Option<&Embedder>) -> Result<(Engine, Vec<Source>), String> {
     let (engine, hits) = buscador::search(client, query, 8).await?;
     let try_hits: Vec<Hit> = hits.into_iter().filter(|h| !skip_site(&h.url)).take(TRY_PAGES).collect();
-    let pages = read_pages(client, &try_hits).await;
-    let sources = pick(query, try_hits.into_iter().zip(pages).collect(), emb).await;
+    let pages = read_pages(client, try_hits).await;
+    // Sin página (no se pudo leer) y aún con la redirección del buscador: fuera.
+    let pages: Vec<_> = pages.into_iter().filter(|(h, p)| (p.is_some() || !h.url.contains("search.brave.com")) && !skip_site(&h.url)).collect();
+    let sources = pick(query, pages, emb).await;
     if sources.is_empty() {
         return Err("no he encontrado nada legible".into());
     }
@@ -160,7 +171,8 @@ fn skip_site(url: &str) -> bool {
 
 /// Lee una dirección concreta (la que pegas o copias).
 pub async fn read_url(client: &reqwest::Client, url: &str, question: &str, emb: Option<&Embedder>) -> Result<Source, String> {
-    let html = buscador::fetch(client, url).await.ok_or("no he podido abrir esa página")?;
+    let (url, html) = buscador::fetch(client, url).await.ok_or("no he podido abrir esa página")?;
+    let url = url.as_str();
     let page = extraer::page(&html);
     let title = if page.title.is_empty() { buscador::site(url) } else { page.title.clone() };
     let hit = Hit { title, url: url.to_string(), snippet: String::new() };
