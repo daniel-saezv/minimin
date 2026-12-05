@@ -88,6 +88,9 @@ pub struct Brains {
     pub filler: Arc<Llm>,
     pub writer: Arc<Llm>,
     pub embedder: Arc<embed::Embedder>,
+    /// Mientras baja el que redacta, el que ya hubiera en el disco (p. ej.
+    /// el 2B mientras se descarga el 4B), antes que el pequeño.
+    pub backup: Option<Arc<Llm>>,
 }
 
 pub struct BrainSetup<'a> {
@@ -96,6 +99,7 @@ pub struct BrainSetup<'a> {
     pub filler: &'static ModelSpec,
     pub writer: &'static ModelSpec,
     pub embed: &'static ModelSpec,
+    pub backup: Option<&'static ModelSpec>,
     pub context: u32,
     pub gpu: bool,
 }
@@ -126,13 +130,16 @@ impl Brains {
                 unload_after: UNLOAD_AFTER,
             }),
         });
-        Self { filler, writer, embedder }
+        let backup = s.backup.filter(|b| b.id != s.writer.id && b.id != s.filler.id).map(|b| make(b, s.context));
+        Self { filler, writer, embedder, backup }
     }
 
     /// El que redacta; si aún no está descargado, el pequeño hace de los dos.
     pub fn writer(&self) -> Option<&Arc<Llm>> {
         if self.writer.ready() {
             Some(&self.writer)
+        } else if let Some(b) = self.backup.as_ref().filter(|b| b.ready()) {
+            Some(b)
         } else if self.filler.ready() {
             Some(&self.filler)
         } else {
@@ -155,6 +162,9 @@ impl Brains {
         self.filler.server.idle_tick();
         self.writer.server.idle_tick();
         self.embedder.server.idle_tick();
+        if let Some(b) = &self.backup {
+            b.server.idle_tick();
+        }
     }
 
     pub fn embedder(&self) -> Option<&Arc<embed::Embedder>> {
@@ -165,6 +175,9 @@ impl Brains {
         self.filler.server.stop();
         self.writer.server.stop();
         self.embedder.server.stop();
+        if let Some(b) = &self.backup {
+            b.server.stop();
+        }
     }
 }
 

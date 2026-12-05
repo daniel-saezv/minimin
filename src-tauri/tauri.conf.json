@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "npm run llama && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run llama && npm run build",
+    "beforeBuildCommand": "npm run llama && npm run whisper && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -67,7 +67,8 @@
       }
     },
     "resources": {
-      "binaries/llama/": "llama/"
+      "binaries/llama/": "llama/",
+      "binaries/whisper/": "whisper/"
     }
   }
 }

@@ -126,7 +126,41 @@ button.link {
   padding: 4px 12px 8px;
   border-bottom: 1px solid var(--line);
 }
+.ask .row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.mic {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--mute);
+}
+.mic[hidden] {
+  display: none;
+}
+.mic.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+.mic.wait {
+  opacity: 0.6;
+}
+@keyframes pulse {
+  50% {
+    transform: scale(1.08);
+  }
+}
 .ask input {
+  flex: 1;
+  min-width: 0;
   width: 100%;
   font: inherit;
   font-size: 15px;

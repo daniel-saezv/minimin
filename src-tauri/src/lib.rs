@@ -22,6 +22,7 @@ mod files;
 mod facturas;
 mod ical;
 mod tray;
+mod voz;
 
 use tauri::Manager;
 use tauri_plugin_autostart::MacosLauncher;
@@ -53,6 +54,8 @@ pub fn run() {
             hilo::card_action,
             hilo::journal_undo,
             recipes::bienvenida::welcome_save,
+            voz::voice_start,
+            voz::voice_stop,
         ])
         .setup(|app| {
             // En macOS, sin icono en el Dock: Coma vive en la barra de menús.
@@ -62,7 +65,7 @@ pub fn run() {
             let data = app.path().app_local_data_dir()?;
             let model_dir = data.join("models");
             let s = settings::load(app.handle());
-            let profile = hardware::Profile::detect();
+            let profile = hardware::Profile::detect(!s.cpu_only);
             let (filler, writer) = model::plan(profile.tier);
             let server_exe = brain::server::server_exe_in(&app.path().resource_dir()?);
             let brains = Brains::new(BrainSetup {
@@ -71,6 +74,7 @@ pub fn run() {
                 filler,
                 writer,
                 embed: &model::EMBED,
+                backup: Some(&model::MEDIUM),
                 context: profile.context(),
                 gpu: !s.cpu_only,
             });

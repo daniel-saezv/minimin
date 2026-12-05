@@ -38,6 +38,16 @@ pub const MEDIUM: ModelSpec = ModelSpec {
     sha256: Some("aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"),
 };
 
+/// Qwen3.5 4B instruct, Q4_K_M (~2,7 GB, Apache-2.0). Redacta en equipos con
+/// gráfica de 6 GB o más.
+pub const LARGE: ModelSpec = ModelSpec {
+    id: "4b",
+    short: "4B",
+    file: "Qwen3.5-4B-Q4_K_M.gguf",
+    url: "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf",
+    sha256: None,
+};
+
 /// Granite Embedding 97M multilingüe r2 (IBM, Apache-2.0), Q8_0 (~115 MB).
 /// No escribe: convierte textos en vectores para buscar por significado.
 /// Fijado a un commit concreto del repositorio.
@@ -58,6 +68,7 @@ pub fn plan(tier: Tier) -> (&'static ModelSpec, &'static ModelSpec) {
     match tier {
         Tier::Low => (&SMALL, &SMALL),
         Tier::Mid => (&SMALL, &MEDIUM),
+        Tier::High => (&SMALL, &LARGE),
     }
 }
 
@@ -247,8 +258,13 @@ mod tests {
     #[ignore]
     async fn downloads_and_verifies_the_default_model() {
         let dir = PathBuf::from(std::env::var("MINIMIN_MODEL_DIR").expect("MINIMIN_MODEL_DIR"));
-        println!("sha256 publicado 0.8B: {:?}", published_sha256(SMALL.url).await);
-        for spec in TEXT_MODELS.into_iter().chain([&EMBED]) {
+        // El 4B no se descarga en la CI (2,7 GB): basta con ver que existe.
+        for spec in [&SMALL, &LARGE, &EMBED, &crate::voz::EAR] {
+            let sha = published_sha256(spec.url).await;
+            println!("sha256 publicado {}: {:?}", spec.short, sha);
+            assert!(sha.is_some(), "{} no está donde debería: {}", spec.short, spec.url);
+        }
+        for spec in TEXT_MODELS.into_iter().chain([&EMBED, &crate::voz::EAR]) {
             let t0 = Instant::now();
             let path = download(&dir, spec, None, |_| {}).await.expect("descarga");
             let size = std::fs::metadata(&path).unwrap().len();

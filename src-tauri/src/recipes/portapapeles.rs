@@ -59,6 +59,10 @@ impl Recipe for Portapapeles {
                     Some(at) => super::recordatorios::before_event(app, d["title"].as_str().unwrap_or("Cita"), at),
                     None => Outcome::Close,
                 },
+                "speak" => match crate::voz::speak(&card.body) {
+                    Ok(()) => Outcome::Keep,
+                    Err(e) => Outcome::Fail(e),
+                },
                 "copy" => match copy(&card.body) {
                     Ok(()) => Outcome::Toast("Copiado".into()),
                     Err(e) => Outcome::Fail(e),
@@ -401,7 +405,7 @@ async fn translate(app: &AppHandle, card: &Card) -> Outcome {
             cards::update_saved(app, id, |c| {
                 c.title = "Traducido del inglés".into();
                 c.body = out.trim().to_string();
-                c.actions = vec![Action::main("copy", "Copiar"), Action::other("ok", "Vale")];
+                c.actions = vec![Action::main("copy", "Copiar"), Action::other("speak", "Leer en voz alta"), Action::other("ok", "Vale")];
                 c.expires = Some(cards::now() + 3 * 3600);
             });
             Outcome::Keep

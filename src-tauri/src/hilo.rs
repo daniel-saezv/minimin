@@ -29,6 +29,8 @@ pub struct Init {
     pub learning: Option<u8>,
     /// Abrir con el campo de texto enfocado.
     pub focus_input: bool,
+    /// Se le puede hablar (hay micrófono y whisper en este equipo).
+    pub can_talk: bool,
 }
 
 pub fn is_open(app: &AppHandle) -> bool {
@@ -123,6 +125,7 @@ fn init(app: &AppHandle) -> Init {
         app: visible.map(|a| a.name),
         learning: coma.learning(),
         focus_input: FOCUS_INPUT.load(std::sync::atomic::Ordering::Relaxed),
+        can_talk: crate::voz::available(app),
     }
 }
 

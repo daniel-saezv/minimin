@@ -32,14 +32,20 @@ regex-lite = "0.1.9"
 arboard = { version = "3.7.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
+# El micrófono, solo mientras pulsas «Háblale» (WASAPI).
+cpal = "0.18.2"
 windows = { version = "0.101.0", features = [
   "Data_Pdf",
   "Foundation",
   "Graphics_Imaging",
+  "Media_Core",
   "Media_Ocr",
+  "Media_Playback",
+  "Media_SpeechSynthesis",
   "Storage",
   "Storage_Streams",
   "Win32_Foundation",
+  "Win32_Graphics_Dxgi",
   "Win32_Graphics_Gdi",
   "Win32_Security",
   "Win32_Storage_FileSystem",
