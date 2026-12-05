@@ -38,6 +38,17 @@ pub const MEDIUM: ModelSpec = ModelSpec {
     sha256: Some("aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"),
 };
 
+/// Granite Embedding 97M multilingüe r2 (IBM, Apache-2.0), Q8_0 (~115 MB).
+/// No escribe: convierte textos en vectores para buscar por significado.
+/// Fijado a un commit concreto del repositorio.
+pub const EMBED: ModelSpec = ModelSpec {
+    id: "embed",
+    short: "buscador",
+    file: "granite-embedding-97M-multilingual-r2-Q8_0.gguf",
+    url: "https://huggingface.co/mykor/granite-embedding-97m-multilingual-r2-GGUF/resolve/45ce642d3fab2033d167ec09641a159010f7d9d9/granite-embedding-97M-multilingual-r2-Q8_0.gguf",
+    sha256: None,
+};
+
 /// Los modelos de texto que Coma puede usar.
 pub const TEXT_MODELS: [&ModelSpec; 2] = [&SMALL, &MEDIUM];
 
@@ -57,6 +68,8 @@ pub fn needed(tier: Tier) -> Vec<&'static ModelSpec> {
     if writer.id != filler.id {
         v.push(writer);
     }
+    // El buscador, el último: sin él se busca por palabras.
+    v.push(&EMBED);
     v
 }
 
@@ -235,7 +248,7 @@ mod tests {
     async fn downloads_and_verifies_the_default_model() {
         let dir = PathBuf::from(std::env::var("MINIMIN_MODEL_DIR").expect("MINIMIN_MODEL_DIR"));
         println!("sha256 publicado 0.8B: {:?}", published_sha256(SMALL.url).await);
-        for spec in TEXT_MODELS {
+        for spec in TEXT_MODELS.into_iter().chain([&EMBED]) {
             let t0 = Instant::now();
             let path = download(&dir, spec, None, |_| {}).await.expect("descarga");
             let size = std::fs::metadata(&path).unwrap().len();

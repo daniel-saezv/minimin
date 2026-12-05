@@ -55,6 +55,10 @@ impl Recipe for Portapapeles {
                     }
                 }
                 "translate" => translate(app, card).await,
+                "remind" => match d["at"].as_str().and_then(|s| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").ok()) {
+                    Some(at) => super::recordatorios::before_event(app, d["title"].as_str().unwrap_or("Cita"), at),
+                    None => Outcome::Close,
+                },
                 "copy" => match copy(&card.body) {
                     Ok(()) => Outcome::Toast("Copiado".into()),
                     Err(e) => Outcome::Fail(e),
@@ -261,7 +265,7 @@ async fn offer(app: &AppHandle, text: &str, found: Found, now: NaiveDateTime) {
                 title: format!("Evento listo: {title}"),
                 body: "Lo tienes preparado para tu calendario, con su hora.".into(),
                 lines,
-                actions: vec![Action::main("ics", "Añadir al calendario"), Action::not_now()],
+                actions: vec![Action::main("ics", "Añadir al calendario"), Action::other("remind", "Avísame antes"), Action::not_now()],
                 data: json!({ "kind": kind, "title": title, "place": place, "at": w.at.format("%Y-%m-%dT%H:%M").to_string() }),
                 ..base
             }

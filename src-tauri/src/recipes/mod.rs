@@ -4,11 +4,15 @@
 //! cada botón de su tarjeta. El modelo nunca decide qué hacer.
 
 pub mod bienvenida;
+pub mod buscar;
+pub mod calendario;
 pub mod capturas;
 pub mod descargas;
+pub mod dia;
 pub mod memoria;
 pub mod portapapeles;
 pub mod pregunta;
+pub mod recordatorios;
 
 use serde_json::Value;
 use tauri::AppHandle;
@@ -58,6 +62,10 @@ static ALL: &[&dyn Recipe] = &[
     &descargas::Descargas,
     &capturas::Capturas,
     &portapapeles::Portapapeles,
+    &recordatorios::Recordatorios,
+    &calendario::Calendario,
+    &dia::Dia,
+    &buscar::Buscar,
 ];
 
 /// Tras la bienvenida: cada receta con vigilante empieza a mirar lo suyo.
@@ -65,6 +73,10 @@ pub fn start_watchers(app: &AppHandle) {
     descargas::start(app);
     capturas::start(app);
     portapapeles::start(app);
+    recordatorios::start(app);
+    calendario::start(app);
+    dia::start(app);
+    buscar::start(app);
 }
 
 pub fn all() -> &'static [&'static dyn Recipe] {

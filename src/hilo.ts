@@ -13,6 +13,7 @@ type Card = {
   title: string;
   body: string;
   lines: string[];
+  line_actions: string[];
   actions: Action[];
   created: number;
   busy: boolean;
@@ -55,10 +56,13 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return e;
 }
 
+let toastTimer: number | undefined;
 function toast(text: string): void {
   toastEl.textContent = text;
   toastEl.hidden = false;
-  window.setTimeout(() => (toastEl.hidden = true), 1800);
+  clearTimeout(toastTimer);
+  // Lo justo para leerlo: los errores largos se quedan más.
+  toastTimer = window.setTimeout(() => (toastEl.hidden = true), Math.max(1800, text.length * 70));
 }
 
 // --- Tarjetas ---
@@ -70,10 +74,15 @@ function welcomeForm(card: Card): HTMLElement {
     <label>¿Cómo te llamas?<input name="name" maxlength="40" autocomplete="given-name" placeholder="Tu nombre" /></label>
     <label>¿A qué hora empiezas el día?<select name="day_start">${hours}</select></label>
     <label class="check"><input type="checkbox" name="organize" checked /> Ordenar Descargas y capturas por ti (siempre te pregunto antes)</label>
+    <label>Tu calendario (opcional)<input name="calendar" inputmode="url" autocomplete="off" placeholder="Dirección iCal secreta: https://… o webcal://…" />
+      <small>Solo lo leo, para avisarte antes de cada cita. En Google Calendar: Configuración › tu calendario › «Dirección secreta en formato iCal». En Outlook: Calendario compartido › Publicar › ICS.</small></label>
     <div class="actions"><button class="main" type="submit">Listo</button></div>`;
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
     const d = new FormData(f);
+    const submit = f.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    submit.disabled = true;
+    if (String(d.get("calendar") ?? "").trim()) submit.textContent = "Mirando tu calendario…";
     try {
       await invoke("welcome_save", {
         id: card.id,
@@ -86,6 +95,8 @@ function welcomeForm(card: Card): HTMLElement {
       });
     } catch (err) {
       toast(String(err));
+      submit.disabled = false;
+      submit.textContent = "Listo";
     }
   });
   return f;
@@ -110,7 +121,18 @@ function renderCard(c: Card): HTMLElement {
   else if (c.busy) art.append(el("p", "body dots", "Pensando"));
   if (c.lines.length) {
     const ul = el("ul", "lines");
-    for (const l of c.lines) ul.append(el("li", "", l));
+    c.lines.forEach((l, i) => {
+      const action = c.line_actions?.[i];
+      if (!action || c.busy) {
+        ul.append(el("li", "", l));
+        return;
+      }
+      const li = el("li", "tap");
+      const b = el("button", "line", l);
+      b.addEventListener("click", () => act(c.id, action));
+      li.append(b);
+      ul.append(li);
+    });
     art.append(ul);
   }
   if (c.actions.length && !c.busy) {
@@ -139,7 +161,7 @@ function renderCards(): void {
     const empty = el("div", "empty");
     empty.append(
       el("p", "", "Nada pendiente. Mientras, miro tus Descargas, tus capturas y lo que copias, y te aviso cuando tenga algo hecho."),
-      el("p", "hint", "Prueba a pedirme algo: «¿me ayudas con este correo?» o «acuérdate de que mi gestor es Luis»."),
+      el("p", "hint", "Prueba: «recuérdame llamar al taller el martes a las 10», «¿qué tengo hoy?» o «acuérdate de que mi gestor es Luis»."),
     );
     list.replaceChildren(empty);
   } else {

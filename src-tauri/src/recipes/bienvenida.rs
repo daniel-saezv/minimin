@@ -46,10 +46,17 @@ pub struct Answers {
     pub name: String,
     pub day_start: u8,
     pub organize: bool,
+    /// Dirección iCal secreta (opcional).
+    #[serde(default)]
+    pub calendar: String,
 }
 
 #[tauri::command]
 pub async fn welcome_save(app: AppHandle, id: u64, answers: Answers) -> Result<(), String> {
+    // El calendario se prueba antes: si la dirección falla, se dice en el
+    // formulario y no se pierde lo demás.
+    let calendar = answers.calendar.trim();
+    let calendar_note = if calendar.is_empty() { None } else { Some(super::calendario::connect(&app, calendar).await?) };
     let mut s = settings::load(&app);
     let name = answers.name.trim();
     s.name = (!name.is_empty()).then(|| name.chars().take(40).collect());
@@ -63,6 +70,9 @@ pub async fn welcome_save(app: AppHandle, id: u64, answers: Answers) -> Result<(
         None => "¡Hecho! Ya estoy mirando qué puedo dejarte hecho.".into(),
     };
     cards::note(&app, "bienvenida", hello, None);
+    if let Some(n) = calendar_note {
+        cards::note(&app, "calendario", n, None);
+    }
     crate::coma::after_welcome(&app);
     Ok(())
 }

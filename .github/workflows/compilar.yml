@@ -57,7 +57,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ${{ env.MINIMIN_MODEL_DIR }}
-          key: modelos-qwen3.5-0.8b-2b-q4km
+          key: modelos-qwen3.5-0.8b-2b-q4km-granite97m
       - name: Descargar los modelos
         working-directory: src-tauri
         run: cargo test model::tests::downloads -- --ignored --nocapture
@@ -73,6 +73,12 @@ jobs:
         run: |
           cargo test sensors::docs_windows::tests -- --ignored --nocapture | tee pdf.log
           { echo '### Coma lee un PDF'; grep -E '^PDF' pdf.log | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Leer un calendario iCal de verdad
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          cargo test recipes::calendario::tests -- --ignored --nocapture | tee cal.log
+          { echo '### Coma lee un calendario'; grep -E '^CAL' cal.log | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Preguntar a Coma y medir tiempos
         working-directory: src-tauri
         shell: bash
@@ -88,3 +94,13 @@ jobs:
           export MINIMIN_LLAMA_DIR="$PWD/binaries/llama"
           cargo test facturas::tests -- --include-ignored --nocapture | tee facturas.log
           { echo '### Facturas: qué acierta Coma'; grep -E '^(reglas:|EVAL|0.8B fallo|2B fallo)' facturas.log | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Buscador (por palabras y por significado)
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          export MINIMIN_LLAMA_DIR="$PWD/binaries/llama"
+          cargo test recipes::buscar::tests -- --include-ignored --nocapture | tee buscar.log
+          { echo '### Buscar: qué encuentra Coma'; grep -E '^(EVAL|  fallo)' buscar.log | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: SQLite de Windows (historial del navegador)
+        working-directory: src-tauri
+        run: cargo test historial

@@ -52,6 +52,9 @@ pub struct Card {
     /// Detalle en líneas cortas (archivos, eventos…). Se enseñan todas.
     #[serde(default)]
     pub lines: Vec<String>,
+    /// Acción al tocar cada línea (mismo orden que `lines`), si la hay.
+    #[serde(default)]
+    pub line_actions: Vec<String>,
     #[serde(default)]
     pub actions: Vec<Action>,
     #[serde(default)]
@@ -74,6 +77,10 @@ pub struct Card {
     /// No anunciarla en la burbuja: solo sube el contador.
     #[serde(default)]
     pub quiet: bool,
+    /// No puede esperar (un recordatorio, una reunión que empieza): se
+    /// anuncia siempre, aunque se haya anunciado otra cosa hace poco.
+    #[serde(default)]
+    pub urgent: bool,
     /// Formulario propio (la bienvenida). El Hilo sabe pintarlo.
     #[serde(default)]
     pub form: Option<String>,
@@ -251,21 +258,24 @@ pub fn push(app: &AppHandle, card: Card) -> Option<u64> {
             return None;
         }
         let quiet = card.quiet;
+        let urgent = card.urgent;
         let title = card.title.clone();
         let id = s.insert(card);
         s.save();
         emit(app, &s);
         let due = s.last_herald.is_none_or(|t| t.elapsed() >= HERALD_EVERY);
-        let herald = (!quiet && due).then(|| {
+        let herald = (!quiet && (due || urgent)).then(|| {
             s.last_herald = Some(Instant::now());
             let n = s.pending();
-            if n <= 1 { title } else { format!("Te he dejado {n} cosas listas") }
+            if n <= 1 || urgent { title } else { format!("Te he dejado {n} cosas listas") }
         });
-        (id, herald)
+        (id, herald.map(|h| (h, urgent)))
     };
     crate::coma::pet_state(app, "ready");
-    if let Some(text) = herald {
-        bubble::herald(app, text);
+    match herald {
+        Some((text, true)) => bubble::herald_urgent(app, text),
+        Some((text, false)) => bubble::herald(app, text),
+        None => {}
     }
     Some(id)
 }

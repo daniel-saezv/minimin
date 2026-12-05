@@ -5,6 +5,7 @@
 
 #[cfg(windows)]
 mod job;
+pub mod embed;
 pub mod llm;
 pub mod server;
 mod sse;
@@ -86,6 +87,7 @@ const UNLOAD_AFTER: Duration = Duration::from_secs(5 * 60);
 pub struct Brains {
     pub filler: Arc<Llm>,
     pub writer: Arc<Llm>,
+    pub embedder: Arc<embed::Embedder>,
 }
 
 pub struct BrainSetup<'a> {
@@ -93,6 +95,7 @@ pub struct BrainSetup<'a> {
     pub model_dir: &'a Path,
     pub filler: &'static ModelSpec,
     pub writer: &'static ModelSpec,
+    pub embed: &'static ModelSpec,
     pub context: u32,
     pub gpu: bool,
 }
@@ -113,7 +116,17 @@ impl Brains {
         };
         let writer = make(s.writer, s.context);
         let filler = if s.filler.id == s.writer.id { writer.clone() } else { make(s.filler, 4096) };
-        Self { filler, writer }
+        // Pequeño y rápido en CPU: no ocupa la gráfica que usan los otros.
+        let embedder = Arc::new(embed::Embedder {
+            server: LlamaServer::new(ServerConfig {
+                exe: s.server_exe.to_path_buf(),
+                model: crate::model::model_path(s.model_dir, s.embed),
+                args: ["--embedding", "-c", "2048", "-b", "2048", "-ub", "2048"].map(String::from).to_vec(),
+                gpu: false,
+                unload_after: UNLOAD_AFTER,
+            }),
+        });
+        Self { filler, writer, embedder }
     }
 
     /// El que redacta; si aún no está descargado, el pequeño hace de los dos.
@@ -141,11 +154,17 @@ impl Brains {
     pub fn idle_tick(&self) {
         self.filler.server.idle_tick();
         self.writer.server.idle_tick();
+        self.embedder.server.idle_tick();
+    }
+
+    pub fn embedder(&self) -> Option<&Arc<embed::Embedder>> {
+        self.embedder.ready().then_some(&self.embedder)
     }
 
     pub fn shutdown(&self) {
         self.filler.server.stop();
         self.writer.server.stop();
+        self.embedder.server.stop();
     }
 }
 
