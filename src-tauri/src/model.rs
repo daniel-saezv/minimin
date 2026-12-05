@@ -1,5 +1,5 @@
-//! Descarga del modelo en el primer arranque. Es la única conexión de red
-//! de la app. Se puede reanudar si se corta y se verifica con SHA-256.
+//! Descarga de los modelos en el primer arranque. Se puede reanudar si se
+//! corta y se verifica con SHA-256.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -11,57 +11,53 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::hardware::Tier;
 
 pub struct ModelSpec {
-    /// Nombre corto que se guarda en los ajustes.
+    /// Nombre corto que se guarda y se enseña en las tarjetas: "0.8B".
     pub id: &'static str,
-    /// Cómo se ve en el menú de la bandeja.
-    pub label: &'static str,
+    pub short: &'static str,
     pub file: &'static str,
     pub url: &'static str,
     /// SHA-256 esperado. Si es `None`, se usa el que publica Hugging Face.
     pub sha256: Option<&'static str>,
 }
 
-/// Qwen3.5 0.8B instruct, Q4_K_M (~530 MB, Apache-2.0).
+/// Qwen3.5 0.8B instruct, Q4_K_M (~530 MB, Apache-2.0). Rellena huecos.
 pub const SMALL: ModelSpec = ModelSpec {
     id: "0.8b",
-    label: "Cerebro pequeño (0,8B · 0,5 GB)",
+    short: "0.8B",
     file: "Qwen3.5-0.8B-Q4_K_M.gguf",
     url: "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf",
     sha256: None,
 };
 
-/// Qwen3.5 2B instruct, Q4_K_M (~1,3 GB, Apache-2.0).
+/// Qwen3.5 2B instruct, Q4_K_M (~1,3 GB, Apache-2.0). Redacta.
 pub const MEDIUM: ModelSpec = ModelSpec {
     id: "2b",
-    label: "Cerebro mediano (2B · 1,3 GB)",
+    short: "2B",
     file: "Qwen3.5-2B-Q4_K_M.gguf",
     url: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf",
     sha256: Some("aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"),
 };
 
-/// Los modelos entre los que se puede elegir desde la bandeja. Por defecto
-/// se elige solo según la RAM (ver `choose`).
-pub const MODELS: [&ModelSpec; 2] = [&SMALL, &MEDIUM];
-pub const DEFAULT_MODEL: &ModelSpec = &MEDIUM;
+/// Los modelos de texto que Coma puede usar.
+pub const TEXT_MODELS: [&ModelSpec; 2] = [&SMALL, &MEDIUM];
 
-pub fn by_id(id: Option<&str>) -> &'static ModelSpec {
-    MODELS.iter().copied().find(|m| Some(m.id) == id).unwrap_or(DEFAULT_MODEL)
-}
-
-/// El cerebro que toca para este equipo.
-pub fn for_tier(tier: Tier) -> &'static ModelSpec {
+/// Qué modelo hace cada cosa en este equipo: (rellena huecos, redacta).
+/// Con poca RAM, el pequeño hace de los dos.
+pub fn plan(tier: Tier) -> (&'static ModelSpec, &'static ModelSpec) {
     match tier {
-        Tier::Low => &SMALL,
-        Tier::Mid => &MEDIUM,
+        Tier::Low => (&SMALL, &SMALL),
+        Tier::Mid => (&SMALL, &MEDIUM),
     }
 }
 
-/// Lo elegido en la bandeja o, en automático (sin elección), según la RAM.
-pub fn choose(setting: Option<&str>, tier: Tier) -> &'static ModelSpec {
-    match setting {
-        Some(id) if id != "auto" => by_id(Some(id)),
-        _ => for_tier(tier),
+/// Lo que hay que descargar, en orden: primero el pequeño, que da servicio antes.
+pub fn needed(tier: Tier) -> Vec<&'static ModelSpec> {
+    let (filler, writer) = plan(tier);
+    let mut v = vec![filler];
+    if writer.id != filler.id {
+        v.push(writer);
     }
+    v
 }
 
 #[derive(Clone, Copy, serde::Serialize)]
@@ -239,7 +235,7 @@ mod tests {
     async fn downloads_and_verifies_the_default_model() {
         let dir = PathBuf::from(std::env::var("MINIMIN_MODEL_DIR").expect("MINIMIN_MODEL_DIR"));
         println!("sha256 publicado 0.8B: {:?}", published_sha256(SMALL.url).await);
-        for spec in MODELS {
+        for spec in TEXT_MODELS {
             let t0 = Instant::now();
             let path = download(&dir, spec, None, |_| {}).await.expect("descarga");
             let size = std::fs::metadata(&path).unwrap().len();

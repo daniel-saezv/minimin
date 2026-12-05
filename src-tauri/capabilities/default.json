@@ -1,10 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permisos de Coma y su bocadillo: eventos y arrastrar la ventana.",
+  "description": "Permisos de Coma, su bocadillo y su Hilo: eventos y arrastrar la ventana.",
   "windows": [
     "pet",
-    "bubble"
+    "bubble",
+    "hilo"
   ],
   "permissions": [
     "core:default",

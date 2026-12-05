@@ -1,23 +1,27 @@
 mod behavior;
 mod brain;
 mod bubble;
+mod cards;
 mod coma;
-mod hardware;
 mod context;
+mod hardware;
+mod hilo;
+mod memory;
 mod model;
 mod placement;
 mod privacy;
+mod recipes;
+mod router;
 mod sensors;
 mod settings;
 mod shortcut;
+mod text;
 mod tray;
-
-use std::sync::Arc;
 
 use tauri::Manager;
 use tauri_plugin_autostart::MacosLauncher;
 
-use brain::llamacpp::{server_exe_in, LlamaCppBrain, LlamaCppConfig};
+use brain::{BrainSetup, Brains};
 
 /// Etiqueta de la ventana donde vive Coma.
 pub const PET: &str = "pet";
@@ -35,32 +39,40 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             bubble::bubble_pull,
             bubble::bubble_close,
+            bubble::bubble_open_hilo,
             coma::bubble_choice,
-            coma::open_ask,
-            coma::ask,
+            coma::pet_click,
+            hilo::hilo_pull,
+            hilo::hilo_close,
+            hilo::hilo_ask,
+            hilo::card_action,
+            hilo::journal_undo,
+            recipes::bienvenida::welcome_save,
         ])
         .setup(|app| {
             // En macOS, sin icono en el Dock: Coma vive en la barra de menús.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
-            let model_dir = app.path().app_local_data_dir()?.join("models");
+            let data = app.path().app_local_data_dir()?;
+            let model_dir = data.join("models");
             let s = settings::load(app.handle());
             let profile = hardware::Profile::detect();
-            let spec = model::choose(s.model.as_deref(), profile.tier);
-            let brain = LlamaCppBrain::new(LlamaCppConfig {
-                server_exe: server_exe_in(&app.path().resource_dir()?),
-                model: model::model_path(&model_dir, spec),
+            let (filler, writer) = model::plan(profile.tier);
+            let server_exe = brain::server::server_exe_in(&app.path().resource_dir()?);
+            let brains = Brains::new(BrainSetup {
+                server_exe: &server_exe,
+                model_dir: &model_dir,
+                filler,
+                writer,
                 context: profile.context(),
-                threads: None,
                 gpu: !s.cpu_only,
             });
+            app.manage(cards::Cards(std::sync::Mutex::new(cards::Store::load(data.join("coma.json")))));
             let foreground = sensors::foreground_sensor();
-            app.manage(coma::Coma::new(Arc::new(brain), model_dir, spec, foreground));
+            app.manage(coma::Coma::new(brains, model_dir, model::needed(profile.tier), foreground));
 
-            let pet = app
-                .get_webview_window(PET)
-                .expect("falta la ventana de Coma en tauri.conf.json");
+            let pet = app.get_webview_window(PET).expect("falta la ventana de Coma en tauri.conf.json");
             placement::bottom_right(&pet)?;
             pet.show()?;
 
@@ -79,7 +91,7 @@ pub fn run() {
 
     app.run(|app, event| {
         if let tauri::RunEvent::Exit = event {
-            app.state::<coma::Coma>().brain.shutdown();
+            app.state::<coma::Coma>().brains.shutdown();
         }
     });
 }

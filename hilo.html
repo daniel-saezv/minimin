@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hilo de Coma</title>
+    <link rel="stylesheet" href="/src/hilo.css" />
+  </head>
+  <body>
+    <main class="panel" id="panel">
+      <header>
+        <div>
+          <h1>Hilo de Coma</h1>
+          <p class="sub" id="sub">Hoy</p>
+        </div>
+        <button class="x" id="close" aria-label="Cerrar">×</button>
+      </header>
+      <div class="learning" id="learning" hidden>
+        <span id="learning-text">Aprendiendo a escribir</span>
+        <div class="bar"><i id="learning-bar"></i></div>
+      </div>
+      <form class="ask" id="ask">
+        <input id="q" type="text" maxlength="600" autocomplete="off" placeholder="Pídele algo a Coma…" aria-label="Pídele algo a Coma" />
+        <div class="chips" id="chips" hidden>
+          <button type="button" class="chip" id="use-clip" aria-pressed="false" hidden>Usar lo copiado</button>
+          <button type="button" class="chip" id="look" aria-pressed="false" hidden>Mira mi pantalla</button>
+        </div>
+      </form>
+      <section class="list" id="list" aria-live="polite"></section>
+      <section class="journal" id="journal-wrap" hidden>
+        <h2>Lo que hice hoy</h2>
+        <ul id="journal"></ul>
+      </section>
+      <div class="toast" id="toast" hidden></div>
+    </main>
+    <script type="module" src="/src/hilo.ts"></script>
+  </body>
+</html>

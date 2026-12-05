@@ -73,11 +73,5 @@ jobs:
         run: |
           export MINIMIN_LLAMA_DIR="$PWD/binaries/llama"
           { echo '### Dispositivos que ve llama.cpp'; ./binaries/llama/llama-server.exe --list-devices 2>&1 | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
-          for m in 0.8B 2B; do
-            # El pequeño con "solo CPU" y el mediano con "usar la gráfica": así
-            # se prueban los dos juegos de opciones de llama-server.
-            if [ "$m" = 0.8B ]; then export MINIMIN_CPU_ONLY=1; else unset MINIMIN_CPU_ONLY; fi
-            export MINIMIN_MODEL="$MINIMIN_MODEL_DIR/Qwen3.5-$m-Q4_K_M.gguf"
-            cargo test brain::llamacpp::tests -- --ignored --nocapture | tee cerebro-$m.log
-            { echo "### Coma con Qwen3.5 $m (CPU del runner de GitHub)"; grep -E '^(P:|R:|   primer|carga|RAM)' cerebro-$m.log | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
-          done
+          cargo test brain::tests -- --ignored --nocapture | tee cerebro.log
+          { echo "### Coma con Qwen3.5 (CPU del runner de GitHub)"; grep -E '^(0.8B|2B|   total|carga|RAM)' cerebro.log | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"

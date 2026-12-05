@@ -5,6 +5,8 @@ const hearts = svg.querySelector(".hearts") as SVGGElement;
 const progress = svg.querySelector(".progress") as SVGGElement;
 const progressFill = svg.querySelector(".progress .fill") as SVGRectElement;
 const shadow = svg.querySelector(".shadow") as SVGEllipseElement;
+const badge = svg.querySelector(".badge") as SVGGElement;
+const badgeText = svg.querySelector(".badge text") as SVGTextElement;
 const gestures = new Gestures(svg);
 const life = new IdleLife(gestures);
 
@@ -75,6 +77,11 @@ function setMood(mood: string): void {
       svg.classList.remove("thinking");
       gestures.play("hop");
       break;
+    case "ready":
+      wake();
+      gestures.play("hop");
+      gestures.play("wag");
+      break;
     case "happy":
       wake();
       gestures.play("hop");
@@ -90,6 +97,11 @@ function wake(): void {
   svg.classList.remove("sleeping");
   life.start();
   gestures.play("hop");
+}
+
+function setBadge(n: number): void {
+  badge.toggleAttribute("hidden", n <= 0);
+  badgeText.textContent = n > 9 ? "9+" : String(n);
 }
 
 function setDownload(pct: number): void {
@@ -147,7 +159,7 @@ function onClick(): void {
   pendingClick = window.setTimeout(() => {
     pendingClick = undefined;
     gestures.play("hop");
-    void invoke("open_ask");
+    void invoke("pet_click");
   }, DOUBLE_CLICK_MS);
 }
 
@@ -188,6 +200,7 @@ async function connectToApp(): Promise<void> {
   });
   await listen<string>("coma://state", ({ payload }) => setMood(payload));
   await listen<number>("coma://download", ({ payload }) => setDownload(payload));
+  await listen<number>("coma://badge", ({ payload }) => setBadge(payload));
 }
 
 if (inTauri) void connectToApp();

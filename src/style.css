@@ -274,3 +274,17 @@ svg.looking .eyes ellipse {
 @media (prefers-reduced-motion: reduce) {
   #coma.walking .float { animation: none; }
 }
+
+/* Contador de tarjetas listas. */
+.badge[hidden] {
+  display: none;
+}
+.badge circle {
+  fill: #ff6b8a;
+  stroke: #fff;
+  stroke-width: 3;
+}
+.badge text {
+  font: 700 14px "Segoe UI", system-ui, sans-serif;
+  fill: #fff;
+}
