@@ -247,6 +247,10 @@ fn readable(b: &str) -> bool {
     if words < 6 {
         return false;
     }
+    // Referencias y notas al pie (Wikipedia y similares).
+    if b.starts_with('↑') || b.starts_with('^') || b.contains("Consultado el") || b.contains("Archivado desde") || b.contains("Retrieved ") {
+        return false;
+    }
     let letters = b.chars().filter(|c| c.is_alphabetic()).count();
     // Listas de enlaces, tablas de números sueltos…
     letters * 2 > b.chars().count()

@@ -212,7 +212,8 @@ pub async fn search(client: &reqwest::Client, query: &str, max: usize) -> Result
         }
         Err(e) => errors.push(e),
     }
-    let url = format!("https://es.wikipedia.org/w/api.php?action=query&list=search&format=json&utf8=1&srlimit={max}&srsearch={}", encode(query));
+    // Wikipedia no entiende preguntas: solo las palabras importantes.
+    let url = format!("https://es.wikipedia.org/w/api.php?action=query&list=search&format=json&utf8=1&srlimit={max}&srsearch={}", encode(&super::keywords(query)));
     match client.get(url).send().await {
         Ok(r) if r.status().is_success() => {
             let hits = parse_wikipedia(&r.text().await.unwrap_or_default());

@@ -34,3 +34,18 @@ foreach ($t in $tries) {
   }
   Start-Sleep -Seconds 2
 }
+
+# Las páginas, comprimidas en el registro (los artefactos no siempre se
+# pueden bajar desde fuera).
+foreach ($n in @("brave", "bing", "yahoo", "startpage", "ddg-html")) {
+  $f = "sondeo/$n.html"
+  if (-not (Test-Path $f)) { continue }
+  $bytes = [IO.File]::ReadAllBytes((Resolve-Path $f))
+  $ms = New-Object IO.MemoryStream
+  $gz = New-Object IO.Compression.GZipStream($ms, [IO.Compression.CompressionMode]::Compress)
+  $gz.Write($bytes, 0, $bytes.Length); $gz.Close()
+  $b64 = [Convert]::ToBase64String($ms.ToArray())
+  "=== $n ==="
+  for ($i = 0; $i -lt $b64.Length; $i += 200) { "B64 " + $b64.Substring($i, [Math]::Min(200, $b64.Length - $i)) }
+  "=== fin ==="
+}

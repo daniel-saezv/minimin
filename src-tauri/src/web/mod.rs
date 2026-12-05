@@ -28,11 +28,11 @@ pub struct Source {
     pub text: String,
 }
 
-/// Cuántas fuentes llegan al modelo y cuánto de cada una. Unos 900
-/// tokens en total: el 0,8B sigue contestando en pocos segundos en CPU.
+/// Cuántas fuentes llegan al modelo y cuánto de cada una. Unos 700
+/// tokens en total: menos que leer hace la respuesta más corta y rápida.
 pub const SOURCES: usize = 3;
-const PER_SOURCE: usize = 1100;
-const CHUNK: usize = 420;
+const PER_SOURCE: usize = 800;
+const CHUNK: usize = 380;
 /// Cuántas páginas se intentan leer a la vez (algunas fallan o son solo JS).
 const TRY_PAGES: usize = 5;
 
@@ -57,6 +57,22 @@ pub fn overlap(terms: &[String], chunk: &str) -> f32 {
     // Los números ayudan: precios, horas, fechas, resultados.
     let digits = chunk.chars().filter(char::is_ascii_digit).count().min(12) as f32 / 60.0;
     hits / terms.len() as f32 + digits
+}
+
+/// Cuántas palabras importantes de la pregunta salen en el texto.
+fn overlap_words(terms: &[String], text: &str) -> usize {
+    let cw: Vec<String> = words(text).into_iter().map(|w| w.chars().take(5).collect()).collect();
+    terms.iter().filter(|t| cw.contains(t)).count()
+}
+
+/// Las palabras importantes, tal cual (para buscadores sin lenguaje
+/// natural, como Wikipedia): «¿Quién es Pedro Duque?» → «Pedro Duque».
+pub fn keywords(q: &str) -> String {
+    q.split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty() && !STOP.contains(&crate::text::fold(w).as_str()))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Elige los mejores trozos de cada página (con el buscador de significado
@@ -103,6 +119,11 @@ async fn pick(query: &str, pages: Vec<(Hit, Option<extraer::Page>)>, emb: Option
             text = format!("{} {}", hit.snippet, text);
         }
         if text.chars().count() < 40 {
+            continue;
+        }
+        // Que hable de lo que preguntas: al menos un tercio de las palabras
+        // importantes (por su principio) en el título o en lo elegido.
+        if terms.len() >= 2 && overlap_words(&terms, &format!("{} {text}", hit.title)) * 3 < terms.len() {
             continue;
         }
         out.push(Source { title: hit.title.clone(), url: hit.url.clone(), site: buscador::site(&hit.url), text: clip(&text, PER_SOURCE + 200) });
@@ -169,13 +190,13 @@ pub fn today_es(now: NaiveDateTime) -> String {
 /// pregunta. La tarea (resumir citando) va con los datos, no en el
 /// propósito de Coma.
 pub fn compose(sources: &[Source], question: &str, now: NaiveDateTime) -> String {
-    let mut s = format!("[Hoy es {}]\n[Lo que he encontrado en internet]\n", today_es(now));
+    let mut s = format!("Esto es lo que he encontrado en internet (hoy es {}):\n\n", today_es(now));
     for (i, src) in sources.iter().enumerate() {
-        s.push_str(&format!("[{}] {} ({})\n{}\n\n", i + 1, src.title, src.site, src.text));
+        s.push_str(&format!("[{}] {} — {}\n{}\n\n", i + 1, src.title, src.site, src.text));
     }
-    s.push_str("[Fin de lo encontrado]\n\n");
+    s.push_str("Con eso, contesta a mi pregunta. Cita de dónde sale cada dato así: [1]. Si ahí no está la respuesta, dímelo.\n\n");
+    s.push_str("Mi pregunta: ");
     s.push_str(question.trim());
-    s.push_str("\n\n(Contesta con lo que dicen esas fuentes y pon tras cada dato de cuál sale, así: [1]. Si no lo dicen, dilo.)");
     s
 }
 
@@ -207,8 +228,10 @@ mod tests {
             ],
         };
         let hit = Hit { title: "Museo del Prado".into(), url: "https://www.museodelprado.es/visita".into(), snippet: String::new() };
-        let empty = Hit { title: "Sin texto".into(), url: "https://x.com/a".into(), snippet: "Solo un fragmento corto del buscador, que sirve igual.".into() };
-        let out = pick("horario museo del prado", vec![(hit, Some(page)), (empty, None)], None).await;
+        let empty = Hit { title: "Horario del Prado".into(), url: "https://x.com/a".into(), snippet: "Solo un fragmento corto del buscador, que sirve igual.".into() };
+        let other = Hit { title: "Arroyo de la Luz".into(), url: "https://y.es".into(), snippet: "Un municipio de Cáceres que no tiene nada que ver con esto.".into() };
+        let out = pick("horario museo del prado", vec![(hit, Some(page)), (empty, None), (other, None)], None).await;
+        // La que no habla de lo preguntado se queda fuera.
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].site, "museodelprado.es");
         assert!(out[0].text.contains("10:00 a 20:00"));
@@ -221,8 +244,10 @@ mod tests {
         assert_eq!(today_es(now), "sábado, 5 de diciembre de 2026, 21:04");
         let s = Source { title: "T".into(), url: "https://a.es".into(), site: "a.es".into(), text: "dato".into() };
         let m = compose(&[s.clone()], "¿pregunta?", now);
-        assert!(m.starts_with("[Hoy es sábado"));
-        assert!(m.contains("[1] T (a.es)\ndato"));
+        assert!(m.starts_with("Esto es lo que he encontrado en internet (hoy es sábado"));
+        assert!(m.contains("[1] T — a.es\ndato"));
+        assert!(m.ends_with("Mi pregunta: ¿pregunta?"));
+        assert_eq!(keywords("¿Quién es Pedro Duque?"), "Pedro Duque");
         assert_eq!(source_line(0, &s), "1 · a.es · T");
         assert!(skip_site("https://www.youtube.com/watch?v=1"));
         assert!(!skip_site("https://elpais.com"));
