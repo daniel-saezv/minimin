@@ -4,7 +4,14 @@ Compañero de escritorio local y ligero. Su personaje se llama **Coma**: una com
 
 Coma no te pregunta «¿quieres que…?»: te trae cosas hechas en tarjetas, dentro de su **Hilo**, y tú decides con un botón. Lo que hace lo deciden recetas escritas en código; los modelos pequeños solo rellenan huecos y redactan.
 
-- 100% local: sin cuentas, sin API keys y sin servidores.
+Qué te deja hecho:
+
+- **Ordena** (fase 1): facturas de Descargas archivadas con nombre claro, instaladores viejos y copias repetidas a la Papelera, el texto de tus capturas, y lo que copias convertido en evento, seguimiento de envío, aviso de IBAN erróneo, mapa o traducción.
+- **Recuerda** (fase 2): recordatorios dichos en español, tu calendario (solo lectura, por su dirección iCal), aviso con «Unirme» antes de cada reunión, buenos días y cierre del día.
+- **Encuentra** (fase 3): archivos y webs por palabras o por significado.
+- **Escucha** (fase 4): háblale desde el Hilo; te lee las respuestas.
+
+- 100% local: la IA corre en tu equipo; sin cuentas, sin API keys y sin servidores. La única red es descargar los modelos y, si lo conectas, leer tu calendario.
 - Pensado para portátiles normales sin GPU dedicada.
 - Windows y macOS como objetivo principal; Linux (X11) en lo posible.
 
@@ -19,4 +26,15 @@ npm install
 npm run tauri dev
 ```
 
-Cómo probar cada hito: [docs/hito-1.md](docs/hito-1.md) a [docs/hito-5.md](docs/hito-5.md). Desde el replanteamiento, cada fase tiene su guía: [docs/fase-0.md](docs/fase-0.md).
+Cómo probar cada hito: [docs/hito-1.md](docs/hito-1.md) a [docs/hito-5.md](docs/hito-5.md). Desde el replanteamiento, cada fase tiene su guía: [fase 0](docs/fase-0.md), [fase 1](docs/fase-1.md), [fase 2](docs/fase-2.md), [fase 3](docs/fase-3.md) y [fase 4](docs/fase-4.md).
+
+## Modelos
+
+| Para qué | Modelo | Tamaño | Cuándo |
+|---|---|---|---|
+| Rellenar huecos (JSON con esquema) | Qwen3.5 0.8B Q4_K_M | 533 MB | siempre, el primero |
+| Redactar | Qwen3.5 2B Q4_K_M (4B con gráfica de 6 GB+) | 1,3 GB (2,7 GB) | con 12 GB de RAM o más |
+| Buscar por significado | Granite Embedding 97M multilingüe r2 Q8_0 | 115 MB | el último, sin avisar |
+| Oír | Whisper small q5_1 | 190 MB | al tocar el micrófono por primera vez |
+
+Cada uno vive en su propio `llama-server` (o `whisper-cli`) y se cierra tras 5 minutos sin uso.
