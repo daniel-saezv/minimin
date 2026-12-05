@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 
 use super::sse::{SseParser, ThinkFilter};
-use super::{Brain, BrainError, BoxFuture, Turn, TokenSink, SYSTEM_PROMPT};
+use super::{Brain, BrainError, BoxFuture, Style, Turn, TokenSink, SYSTEM_PROMPT};
 
 /// Tras este tiempo sin preguntas, se apaga el motor.
 const UNLOAD_AFTER: Duration = Duration::from_secs(5 * 60);
@@ -125,7 +125,7 @@ impl LlamaCppBrain {
         Ok(port)
     }
 
-    async fn stream_reply(&self, port: u16, turns: Vec<Turn>, mut on_token: TokenSink<'_>) -> Result<(), BrainError> {
+    async fn stream_reply(&self, port: u16, turns: Vec<Turn>, style: Style, mut on_token: TokenSink<'_>) -> Result<(), BrainError> {
         let mut messages = vec![serde_json::json!({ "role": "system", "content": SYSTEM_PROMPT })];
         messages.extend(
             turns
@@ -134,7 +134,7 @@ impl LlamaCppBrain {
         );
         // Sin tope de longitud. Muestreo recomendado por Qwen para Qwen3.5
         // sin razonamiento (tareas generales).
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "messages": messages,
             "stream": true,
             "temperature": 0.7,
@@ -146,6 +146,14 @@ impl LlamaCppBrain {
             // El razonamiento haría esperar demasiado en CPU.
             "chat_template_kwargs": { "enable_thinking": false },
         });
+        if style == Style::Offer {
+            // Una propuesta es una frase: sin repetir ideas y hasta el
+            // primer salto de línea.
+            body["temperature"] = 0.4.into();
+            body["presence_penalty"] = 0.0.into();
+            body["stop"] = serde_json::json!(["\n"]);
+            body["max_tokens"] = 80.into();
+        }
         let resp = self
             .http
             .post(format!("http://127.0.0.1:{port}/v1/chat/completions"))
@@ -186,11 +194,11 @@ impl LlamaCppBrain {
 }
 
 impl Brain for LlamaCppBrain {
-    fn reply<'a>(&'a self, turns: Vec<Turn>, on_token: TokenSink<'a>) -> BoxFuture<'a, Result<(), BrainError>> {
+    fn reply<'a>(&'a self, turns: Vec<Turn>, style: Style, on_token: TokenSink<'a>) -> BoxFuture<'a, Result<(), BrainError>> {
         Box::pin(async move {
             self.touch();
             let port = self.ensure_started().await?;
-            let result = self.stream_reply(port, turns, on_token).await;
+            let result = self.stream_reply(port, turns, style, on_token).await;
             self.touch();
             result
         })
@@ -325,6 +333,7 @@ mod tests {
                 brain
                     .reply(
                         turns.clone(),
+                        Style::Chat,
                         Box::new(|t: &str| {
                             if first.is_none() {
                                 first = Some(t1.elapsed());

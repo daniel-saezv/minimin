@@ -124,7 +124,17 @@ pub fn clean_offer(raw: &str) -> Option<String> {
     if text.is_empty() || head.contains("NADA") {
         return None;
     }
-    Some(text.to_string())
+    // Se pidió una sola pregunta: si sigue hablando después, sobra.
+    let text = match text.find('?') {
+        Some(i) => &text[..=i],
+        None => text,
+    };
+    let text = match text.rfind('¿') {
+        // «Mira esto. ¿Te lo resumo?» → «¿Te lo resumo?» si lo de antes es largo.
+        Some(i) if text[..i].chars().count() > 80 => &text[i..],
+        _ => text,
+    };
+    Some(text.trim().to_string())
 }
 
 #[cfg(test)]
@@ -167,6 +177,7 @@ mod tests {
         assert_eq!(clean_offer("NADA"), None);
         assert_eq!(clean_offer(" nada."), None);
         assert_eq!(clean_offer("«¿Te resumo el correo?»").as_deref(), Some("¿Te resumo el correo?"));
+        assert_eq!(clean_offer("¿Te lo resumo? Así ves lo importante.").as_deref(), Some("¿Te lo resumo?"));
     }
 
     #[test]

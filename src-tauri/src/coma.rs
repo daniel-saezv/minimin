@@ -9,7 +9,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::behavior::{self, Action, Behavior, Inputs, Rules};
-use crate::brain::{Brain, BrainError, Role, Turn};
+use crate::brain::{Brain, BrainError, Role, Style, Turn};
 use crate::bubble::{self, Button, Content};
 use crate::model::{self, ModelSpec};
 use crate::context::{self, Extra};
@@ -334,6 +334,7 @@ pub async fn ask(
         .brain
         .reply(
             turns,
+            Style::Chat,
             Box::new(|t: &str| {
                 if first {
                     first = false;
@@ -466,7 +467,7 @@ fn consider_offer(app: &AppHandle, idle: u64, quiet: bool) {
         let mut out = String::new();
         let result = coma
             .brain
-            .reply(vec![Turn { role: Role::User, content: msg }], Box::new(|t: &str| out.push_str(t)))
+            .reply(vec![Turn { role: Role::User, content: msg }], Style::Offer, Box::new(|t: &str| out.push_str(t)))
             .await;
         coma.initiative.lock().unwrap().busy = false;
         if let Err(e) = result {

@@ -43,6 +43,16 @@ impl Role {
     }
 }
 
+/// Para qué se le habla al modelo: cambia el muestreo, no el prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style {
+    /// Conversación: el modelo decide cuánto decir.
+    Chat,
+    /// Propuesta por iniciativa propia: una sola pregunta corta, sin
+    /// divagar. Muestreo más sereno y se corta en la primera línea.
+    Offer,
+}
+
 #[derive(Debug)]
 pub enum BrainError {
     /// El modelo todavía no está descargado.
@@ -64,7 +74,7 @@ pub type TokenSink<'a> = Box<dyn FnMut(&str) + Send + 'a>;
 
 pub trait Brain: Send + Sync {
     /// Genera una respuesta y va entregando el texto a trozos.
-    fn reply<'a>(&'a self, turns: Vec<Turn>, on_token: TokenSink<'a>) -> BoxFuture<'a, Result<(), BrainError>>;
+    fn reply<'a>(&'a self, turns: Vec<Turn>, style: Style, on_token: TokenSink<'a>) -> BoxFuture<'a, Result<(), BrainError>>;
 
     /// Libera memoria si lleva un rato sin usarse. Se llama periódicamente.
     fn idle_tick(&self);
