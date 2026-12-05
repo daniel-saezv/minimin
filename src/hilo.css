@@ -94,6 +94,19 @@ button.x {
   padding: 2px 8px;
   color: var(--mute);
 }
+.tools {
+  display: flex;
+  align-items: center;
+}
+button.gear {
+  display: grid;
+  place-items: center;
+  padding: 4px 6px;
+}
+button.gear:hover,
+button.x:hover {
+  color: var(--ink);
+}
 button.link {
   border: 0;
   padding: 0 4px;

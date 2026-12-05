@@ -1,0 +1,80 @@
+name: Vídeo de Coma
+
+# Instala Coma en una máquina Windows limpia, le hace unas preguntas como
+# lo haría una persona y graba la pantalla. Se lanza a mano, o en una PR
+# que cambie la propia demostración.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/demo.ps1
+      - .github/workflows/video.yml
+
+permissions:
+  contents: read
+
+jobs:
+  video:
+    runs-on: windows-latest
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - name: Descargar código
+        shell: bash
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: git clone --depth 1 --branch "$BRANCH" "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git" .
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npx tauri build --bundles nsis
+      - name: Instalar Coma
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "/S" -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA" -Recurse -Filter minimin.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw "no encuentro minimin.exe instalado" }
+          "MINIMIN_EXE=$($exe.FullName)" | Out-File -Append $env:GITHUB_ENV
+          # Como si ya hubiera pasado la bienvenida.
+          $cfg = "$env:APPDATA/app.minimin.desktop"
+          New-Item -ItemType Directory -Force $cfg | Out-Null
+          '{"onboarded":true,"welcomed":true,"name":"Dani","city":"Bilbao","web":true}' | Out-File -Encoding utf8NoBOM "$cfg/settings.json"
+      - name: Modelos (los mismos que baja Coma)
+        shell: pwsh
+        run: |
+          $dir = "$env:LOCALAPPDATA/app.minimin.desktop/models"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $models = @{
+            "Qwen3.5-0.8B-Q4_K_M.gguf" = "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf"
+            "Qwen3.5-2B-Q4_K_M.gguf" = "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf"
+            "granite-embedding-97M-multilingual-r2-Q8_0.gguf" = "https://huggingface.co/mykor/granite-embedding-97m-multilingual-r2-GGUF/resolve/45ce642d3fab2033d167ec09641a159010f7d9d9/granite-embedding-97M-multilingual-r2-Q8_0.gguf"
+          }
+          foreach ($m in $models.GetEnumerator()) {
+            curl.exe -sSL --retry 3 -o "$dir/$($m.Key)" $m.Value
+            New-Item -ItemType File -Force "$dir/$($m.Key).ok" | Out-Null
+          }
+          Get-ChildItem $dir | Select-Object Name, Length
+      - name: FFmpeg
+        shell: pwsh
+        run: |
+          curl.exe -sSL --retry 3 -o ffmpeg.zip https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg
+          $ff = Get-ChildItem ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          "FFMPEG=$($ff.FullName)" | Out-File -Append $env:GITHUB_ENV
+      - name: Grabar
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_VideoController | Select-Object CurrentHorizontalResolution, CurrentVerticalResolution
+          ./scripts/demo.ps1 -Exe $env:MINIMIN_EXE -Ffmpeg $env:FFMPEG -Out coma-demo.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coma-demo
+          path: coma-demo.mp4
+          retention-days: 7

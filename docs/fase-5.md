@@ -35,4 +35,4 @@ Solo sale la consulta (la pregunta sin «búscame en internet»), nunca lo copia
 2. «Escríbeme un correo para decir que hoy no voy»: no busca.
 3. «¿Por qué el cielo es azul?»: contesta solo; si la tarjeta ofrece «Buscar en internet», tócalo y mira cómo la misma tarjeta busca.
 4. «¿Va a llover mañana en Bilbao?»: el tiempo, sin modelo, en un segundo. Luego «¿qué tiempo hace?» ya sabe tu ciudad.
-5. Desactívalo (bandeja › «Buscar en internet cuando haga falta») y repite el paso 1: contesta sin buscar.
+5. Desactívalo (Ajustes › Internet) y repite el paso 1: contesta sin buscar.

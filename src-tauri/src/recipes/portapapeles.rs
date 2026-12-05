@@ -42,6 +42,10 @@ impl Recipe for Portapapeles {
         Some("Lo que copias")
     }
 
+    fn hint(&self) -> &'static str {
+        "Citas a tu calendario, envíos, direcciones en el mapa, IBAN que no cuadran y traducciones."
+    }
+
     fn act<'a>(&'a self, app: &'a AppHandle, card: &'a Card, action: &'a str) -> BoxFuture<'a, Outcome> {
         Box::pin(async move {
             let d = &card.data;

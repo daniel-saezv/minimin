@@ -1,3 +1,4 @@
+mod ajustes;
 mod behavior;
 mod brain;
 mod bubble;
@@ -37,8 +38,15 @@ pub fn run() {
     let app = tauri::Builder::default()
         // Si se abre Minimin dos veces, no aparece una segunda Coma:
         // despertamos a la que ya existe.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             tray::set_paused(app, false);
+            // «minimin --ajustes» o «--hilo» (accesos directos): abre esa ventana.
+            let app = app.clone();
+            if args.iter().any(|a| a == "--ajustes") {
+                tauri::async_runtime::spawn(async move { ajustes::open(&app) });
+            } else if args.iter().any(|a| a == "--hilo") {
+                tauri::async_runtime::spawn(async move { hilo::open(&app, true) });
+            }
         }))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(shortcut::plugin())
@@ -57,6 +65,12 @@ pub fn run() {
             recipes::bienvenida::welcome_save,
             voz::voice_start,
             voz::voice_stop,
+            ajustes::ajustes_pull,
+            ajustes::ajustes_open,
+            ajustes::ajustes_close,
+            ajustes::ajustes_set,
+            ajustes::ajustes_city,
+            ajustes::ajustes_calendar,
         ])
         .setup(|app| {
             // En macOS, sin icono en el Dock: Coma vive en la barra de menús.

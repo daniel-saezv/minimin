@@ -1,17 +1,16 @@
 use std::sync::Mutex;
 
-use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
-use crate::{bubble, coma::Coma, hilo, recipes, settings, PET};
+use crate::{bubble, coma::Coma, hilo, settings, PET};
 
 /// Entradas del menú que cambian de texto o de marca.
 struct Items {
     pause: Mutex<MenuItem<Wry>>,
     dnd: Mutex<CheckMenuItem<Wry>>,
     privacy: Mutex<MenuItem<Wry>>,
-    notices: Mutex<Vec<CheckMenuItem<Wry>>>,
 }
 
 const DND_FOR: std::time::Duration = std::time::Duration::from_secs(60 * 60);
@@ -21,27 +20,18 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let pause = MenuItem::with_id(app, "pause", "Pausar a Coma", true, None::<&str>)?;
     let dnd = CheckMenuItem::with_id(app, "dnd", "No molestar durante 1 hora", true, false, None::<&str>)?;
     let privacy = MenuItem::with_id(app, "privacy", "No mirar esta app", false, None::<&str>)?;
-    // Avisos: una casilla por receta, para silenciar las que no quieras.
-    let muted = settings::load(app).muted;
-    let mut notices = Vec::new();
-    for r in recipes::mutable() {
-        let on = !muted.iter().any(|m| m == r.id());
-        notices.push(CheckMenuItem::with_id(app, format!("notice:{}", r.id()), r.label().unwrap_or_default(), true, on, None::<&str>)?);
-    }
-    let notice_refs: Vec<&dyn IsMenuItem<Wry>> = notices.iter().map(|n| n as &dyn IsMenuItem<Wry>).collect();
-    let notices_menu = Submenu::with_items(app, "Avisos", true, &notice_refs)?;
-    let web = CheckMenuItem::with_id(app, "web", "Buscar en internet cuando haga falta", true, settings::load(app).web, None::<&str>)?;
+    // Lo demás (avisos, internet, tu ciudad, apps privadas…) vive en Ajustes.
+    let settings_item = MenuItem::with_id(app, "settings", "Ajustes…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &sep1, &pause, &dnd, &sep2, &privacy, &notices_menu, &web, &sep3, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &settings_item, &sep1, &pause, &dnd, &sep2, &privacy, &sep3, &quit])?;
 
     app.manage(Items {
         pause: Mutex::new(pause),
         dnd: Mutex::new(dnd),
         privacy: Mutex::new(privacy),
-        notices: Mutex::new(notices),
     });
 
     let mut builder = TrayIconBuilder::with_id("coma")
@@ -56,17 +46,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             "pause" => toggle(app),
             "dnd" => toggle_dnd(app),
             "privacy" => toggle_privacy(app),
-            "web" => {
-                let mut s = settings::load(app);
-                s.web = !s.web;
-                settings::save(app, &s);
+            "settings" => {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move { crate::ajustes::open(&app) });
             }
             "quit" => app.exit(0),
-            id => {
-                if let Some(r) = id.strip_prefix("notice:") {
-                    toggle_notice(app, r);
-                }
-            }
+            _ => {}
         })
         .on_tray_icon_event(|tray, event| {
             // Clic izquierdo en el icono: abrir el Hilo (o despertar a Coma).
@@ -119,27 +104,6 @@ pub fn set_tooltip(app: &AppHandle, text: &str) {
     }
 }
 
-fn toggle_notice(app: &AppHandle, recipe: &str) {
-    let mut s = settings::load(app);
-    if s.muted.iter().any(|m| m == recipe) {
-        s.muted.retain(|m| m != recipe);
-    } else {
-        s.muted.push(recipe.to_string());
-    }
-    settings::save(app, &s);
-    refresh_muted(app);
-}
-
-/// Pone las casillas de «Avisos» como dicen los ajustes.
-pub fn refresh_muted(app: &AppHandle) {
-    let Some(items) = app.try_state::<Items>() else { return };
-    let muted = settings::load(app).muted;
-    for item in items.notices.lock().unwrap().iter() {
-        let id = item.id().as_ref().trim_start_matches("notice:").to_string();
-        let _ = item.set_checked(!muted.contains(&id));
-    }
-}
-
 fn toggle_dnd(app: &AppHandle) {
     let coma = app.state::<Coma>();
     let on = !coma.dnd();
@@ -178,6 +142,7 @@ fn toggle_privacy(app: &AppHandle) {
     }
     settings::save(app, &s);
     refresh_privacy_item(app);
+    crate::ajustes::refresh(app);
     bubble::say(
         app,
         if was {

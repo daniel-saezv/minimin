@@ -44,6 +44,10 @@ impl Recipe for Calendario {
         Some("Antes de cada evento")
     }
 
+    fn hint(&self) -> &'static str {
+        "Aviso unos minutos antes, con «Unirme» si es una videollamada y los archivos que encajan."
+    }
+
     fn act<'a>(&'a self, app: &'a AppHandle, card: &'a Card, action: &'a str) -> BoxFuture<'a, Outcome> {
         Box::pin(async move {
             match action {

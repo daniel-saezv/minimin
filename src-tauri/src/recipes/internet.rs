@@ -13,7 +13,7 @@ use crate::brain::{BoxFuture, Turn, SYSTEM_PROMPT};
 use crate::cards::{self, Action, Card};
 use crate::coma::Coma;
 use crate::context::Extra;
-use crate::text::{clip, fold, words};
+use crate::text::{clip, words};
 use crate::web::{self, buscador, decidir, decidir::Need, tiempo};
 use crate::{files, settings};
 
@@ -356,6 +356,6 @@ mod tests {
 
     #[test]
     fn about_it_words_are_folded() {
-        assert!(ABOUT_IT.iter().all(|a| fold(a) == *a));
+        assert!(ABOUT_IT.iter().all(|a| crate::text::fold(a) == *a));
     }
 }

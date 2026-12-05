@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ajustes de Coma</title>
+    <link rel="stylesheet" href="/src/ajustes.css" />
+  </head>
+  <body>
+    <main class="panel" id="panel">
+      <header data-tauri-drag-region>
+        <div data-tauri-drag-region>
+          <h1 data-tauri-drag-region>Ajustes</h1>
+          <p class="sub" data-tauri-drag-region>Cada cambio se guarda al momento</p>
+        </div>
+        <button class="x" id="close" aria-label="Cerrar">×</button>
+      </header>
+      <nav class="jump" aria-label="Secciones">
+        <a href="#tu">Tú</a>
+        <a href="#hace">Lo que hace</a>
+        <a href="#internet">Internet</a>
+        <a href="#privacidad">Privacidad</a>
+        <a href="#coma">Coma</a>
+      </nav>
+
+      <div class="scroll" id="scroll">
+        <section id="tu">
+          <h2>Tú</h2>
+          <div class="group">
+            <label class="row">
+              <span class="what"><b>Cómo te llamas</b></span>
+              <input id="name" maxlength="40" autocomplete="given-name" placeholder="Tu nombre" />
+            </label>
+            <label class="row">
+              <span class="what"><b>Empiezas el día</b><small>Para tus buenos días</small></span>
+              <select id="day-start"></select>
+            </label>
+            <div class="row">
+              <label class="what" for="city"><b>Tu ciudad</b><small id="city-hint">Para el tiempo de cada mañana</small></label>
+              <input id="city" maxlength="60" autocomplete="address-level2" placeholder="Bilbao" />
+            </div>
+          </div>
+        </section>
+
+        <section id="hace">
+          <h2>Lo que Coma te deja hecho</h2>
+          <p class="lead">Apaga lo que no quieras. Coma siempre te pregunta antes de tocar nada.</p>
+          <div class="group" id="recipes"></div>
+        </section>
+
+        <section id="internet">
+          <h2>Internet</h2>
+          <div class="group">
+            <div class="row">
+              <span class="what"
+                ><b>Buscar en internet cuando haga falta</b
+                ><small>Para lo que cambia: horarios, precios, noticias, el tiempo. Solo sale la pregunta, nunca lo que copias, tu pantalla ni lo que Coma recuerda. La IA sigue en tu equipo.</small></span
+              >
+              <button class="switch" role="switch" id="web" aria-label="Buscar en internet cuando haga falta"></button>
+            </div>
+            <div class="row column" id="calendars">
+              <span class="what"><b>Tu calendario</b><small>Solo lo leo, para avisarte antes de cada cita.</small></span>
+              <ul class="items" id="calendar-list"></ul>
+              <form class="inline" id="calendar-form">
+                <input id="calendar" inputmode="url" autocomplete="off" placeholder="Dirección iCal secreta: https://… o webcal://…" />
+                <button class="main" type="submit">Conectar</button>
+              </form>
+              <details class="help" id="calendar-help">
+                <summary>¿Dónde la encuentro?</summary>
+                <p><b>Google Calendar:</b> Configuración › tu calendario › «Dirección secreta en formato iCal».</p>
+                <p><b>Outlook:</b> Configuración › Calendario › Calendarios compartidos › Publicar un calendario › ICS.</p>
+                <p><b>iCloud:</b> en el calendario, Compartir › Calendario público › Copiar enlace.</p>
+              </details>
+            </div>
+          </div>
+        </section>
+
+        <section id="privacidad">
+          <h2>Privacidad</h2>
+          <div class="group">
+            <div class="row column">
+              <span class="what"
+                ><b>Lo que Coma recuerda de ti</b><small>Lo que le pediste con «acuérdate de que…». Lo tiene en cuenta al escribirte.</small></span
+              >
+              <ul class="items" id="facts"></ul>
+            </div>
+            <div class="row column">
+              <span class="what"
+                ><b>Apps que Coma no mira</b
+                ><small>Ni su título ni lo que copias en ellas. Añade la que tengas delante desde el icono de la bandeja: «No mirar…». Los gestores de contraseñas y las ventanas privadas nunca las mira.</small></span
+              >
+              <ul class="items" id="apps"></ul>
+            </div>
+          </div>
+        </section>
+
+        <section id="coma">
+          <h2>Coma</h2>
+          <div class="group">
+            <div class="row">
+              <span class="what"><b>Abrir al encender el ordenador</b></span>
+              <button class="switch" role="switch" id="autostart" aria-label="Abrir al encender el ordenador"></button>
+            </div>
+            <div class="row">
+              <span class="what"><b>Cerebro</b><small id="brain"></small></span>
+            </div>
+          </div>
+          <p class="foot" id="foot"></p>
+        </section>
+      </div>
+      <div class="toast" id="toast" hidden></div>
+    </main>
+    <script type="module" src="/src/ajustes.ts"></script>
+  </body>
+</html>

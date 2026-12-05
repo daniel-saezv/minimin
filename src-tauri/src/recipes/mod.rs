@@ -50,6 +50,10 @@ pub trait Recipe: Send + Sync {
     fn label(&self) -> Option<&'static str> {
         None
     }
+    /// Una línea en Ajustes: qué te deja hecho.
+    fn hint(&self) -> &'static str {
+        ""
+    }
     fn act<'a>(&'a self, app: &'a AppHandle, card: &'a Card, action: &'a str) -> BoxFuture<'a, Outcome>;
     fn undo(&self, _app: &AppHandle, _data: &Value) -> Result<(), String> {
         Err("Eso no se puede deshacer.".into())
