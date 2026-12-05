@@ -35,9 +35,19 @@ foreach ($t in $tries) {
   Start-Sleep -Seconds 2
 }
 
+# Adónde lleva la redirección de Brave (/go/v1/…).
+$brave = Get-Content -Raw "sondeo/brave.html"
+$m = [regex]::Match($brave, 'href="(/go/v1/[^"]+)"')
+if ($m.Success) {
+  $go = "https://search.brave.com" + $m.Groups[1].Value
+  $r = Invoke-WebRequest -Uri $go -Headers @{ "User-Agent" = $ua; "Accept-Language" = "es-ES,es;q=0.9" } -SkipHttpErrorCheck -MaximumRedirection 0 -ErrorAction SilentlyContinue
+  "SONDEO brave-go: HTTP $($r.StatusCode) · Location $($r.Headers.Location) · $($r.Content.Length) bytes"
+  Set-Content -Path "sondeo/brave-go.html" -Value $r.Content -Encoding utf8
+}
+
 # Las páginas, comprimidas en el registro (los artefactos no siempre se
 # pueden bajar desde fuera).
-foreach ($n in @("brave", "bing", "yahoo", "startpage", "ddg-html")) {
+foreach ($n in @("brave-go")) {
   $f = "sondeo/$n.html"
   if (-not (Test-Path $f)) { continue }
   $bytes = [IO.File]::ReadAllBytes((Resolve-Path $f))
