@@ -92,7 +92,15 @@ pub fn parse_brave(html: &str) -> Vec<Hit> {
         let Some(a) = part.find("<a ") else { continue };
         let tag_end = part[a..].find('>').map(|e| a + e).unwrap_or(part.len());
         let Some(href) = attr(&part[a + 1..tag_end], "href") else { continue };
-        let url = if href.starts_with('/') { format!("https://search.brave.com{href}") } else { href };
+        // La dirección que enseña («https://museodelprado.es › visita ›
+        // horarios-y-tarifas») suele ser la de verdad; si no se puede
+        // rehacer (migas con espacios), su redirección.
+        let shown = between(part, "<cite", "</cite>").and_then(|c| cite_url(&inline_text(c.split_once('>').map(|x| x.1).unwrap_or(c))));
+        let url = match shown {
+            Some(u) => u,
+            None if href.starts_with('/') => format!("https://search.brave.com{href}"),
+            None => href,
+        };
         let title = between(part, "search-snippet-title", "</div>")
             .map(|t| inline_text(t.split_once('>').map(|x| x.1).unwrap_or(t)))
             .unwrap_or_default();
@@ -122,6 +130,20 @@ pub fn parse_yahoo(html: &str) -> Vec<Hit> {
         }
     }
     hits
+}
+
+/// «https://museodelprado.es › visita › horarios-y-tarifas» →
+/// «https://museodelprado.es/visita/horarios-y-tarifas». `None` si alguna
+/// parte no parece un trozo de dirección o si es solo el dominio.
+fn cite_url(cite: &str) -> Option<String> {
+    let mut parts = cite.split('›').map(str::trim);
+    let host = parts.next()?.trim_end_matches('/');
+    if !host.starts_with("http") || host.contains(' ') {
+        return None;
+    }
+    let path: Vec<&str> = parts.collect();
+    let slug = |p: &&str| !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || "-_.~%+=".contains(c));
+    (!path.is_empty() && path.iter().all(slug)).then(|| format!("{host}/{}", path.join("/")))
 }
 
 /// El trozo entre la primera aparición de `from` y el siguiente `to`.
@@ -250,6 +272,14 @@ pub async fn ask_engine(client: &reqwest::Client, engine: Engine, query: &str) -
     let q = encode(query);
     match engine {
         Engine::DuckDuckGo => {
+            // Unas veces responde a GET y otras a POST: se prueban los dos.
+            polite().await;
+            if let Ok(html) = get(client, &format!("https://html.duckduckgo.com/html/?q={q}&kl=es-es")).await {
+                let hits = parse_ddg_html(&html);
+                if !hits.is_empty() {
+                    return Ok(hits);
+                }
+            }
             polite().await;
             let resp = client
                 .post("https://html.duckduckgo.com/html/")
@@ -367,7 +397,9 @@ mod tests {
         let hits = parse_brave(include_str!("fixtures/brave.html"));
         assert_eq!(hits.len(), 2, "{hits:?}");
         assert_eq!(hits[0].title, "Horarios y precios - Museo Nacional del Prado");
-        assert!(hits[0].url.starts_with("https://search.brave.com/go/v1/"));
+        assert_eq!(hits[0].url, "https://museodelprado.es/visita/horarios-y-tarifas");
+        assert_eq!(cite_url("https://madrid-ticket.com › entradas al museo del prado › horarios"), None);
+        assert_eq!(cite_url("https://museodelprado.es"), None);
         assert!(hits[0].snippet.contains("Domingos y festivos: de 10:00 a 19:00 h"), "{}", hits[0].snippet);
     }
 
