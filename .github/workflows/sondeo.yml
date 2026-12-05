@@ -24,7 +24,9 @@ jobs:
         run: git clone --depth 1 --branch "$BRANCH" "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git" .
       - name: Sondear
         shell: pwsh
-        run: ./scripts/sondeo-buscadores.ps1 | Tee-Object -FilePath sondeo/resumen.txt
+        run: |
+          New-Item -ItemType Directory -Force sondeo | Out-Null
+          ./scripts/sondeo-buscadores.ps1 | Tee-Object -FilePath sondeo/resumen.txt
       - uses: actions/upload-artifact@v4
         with:
           name: sondeo
