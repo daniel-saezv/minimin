@@ -10,6 +10,7 @@ type Content = {
   clipboard: string | null;
   can_look: boolean;
   app: string | null;
+  auto_ask: string | null;
   ttl_ms: number | null;
 };
 
@@ -104,6 +105,11 @@ function render(c: Content): void {
     input.placeholder = c.app && c.app.length <= 22 ? `¿Te ayudo con ${c.app}?` : "Pregúntame algo…";
     input.value = "";
     input.focus();
+    // Has aceptado una propuesta de Coma: contesta sin que escribas nada.
+    if (c.auto_ask) {
+      input.value = c.auto_ask;
+      form.requestSubmit();
+    }
   } else if (c.ttl_ms) {
     closeLater(c.ttl_ms);
   }

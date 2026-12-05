@@ -3,6 +3,7 @@ mod brain;
 mod bubble;
 mod coma;
 mod hardware;
+mod initiative;
 mod context;
 mod model;
 mod placement;

@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
@@ -34,6 +34,10 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let gpu = CheckMenuItem::with_id(app, "gpu", "Usar la tarjeta gráfica si hay", true, !s.cpu_only, None::<&str>)?;
     let dnd = CheckMenuItem::with_id(app, "dnd", "No molestar durante 1 hora", true, false, None::<&str>)?;
     let privacy = MenuItem::with_id(app, "privacy", "No mirar esta app", false, None::<&str>)?;
+    // Opciones avanzadas: por defecto Coma ve lo que haces; aquí se apaga y
+    // se queda solo en charlar cuando le hablas.
+    let watch = CheckMenuItem::with_id(app, "watch", "Coma ve lo que haces", true, !s.blind, None::<&str>)?;
+    let advanced = Submenu::with_items(app, "Opciones avanzadas", true, &[&watch])?;
     let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
@@ -41,7 +45,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let mut items: Vec<&dyn IsMenuItem<Wry>> = vec![&pause, &dnd, &sep1, &privacy, &sep2];
     items.extend(brains.iter().map(|b| b as &dyn IsMenuItem<Wry>));
     items.push(&gpu);
-    items.extend([&sep3 as &dyn IsMenuItem<Wry>, &quit]);
+    items.extend([&sep3 as &dyn IsMenuItem<Wry>, &advanced, &quit]);
     let menu = Menu::with_items(app, &items)?;
 
     app.manage(Items {
@@ -59,6 +63,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             "pause" => toggle(app),
             "dnd" => toggle_dnd(app),
             "privacy" => toggle_privacy(app),
+            "watch" => toggle_watch(app),
             "gpu" => {
                 let mut s = settings::load(app);
                 s.cpu_only = !s.cpu_only;
@@ -167,6 +172,21 @@ pub fn set_dnd_checked(app: &AppHandle, on: bool) {
             }
         }
     }
+}
+
+fn toggle_watch(app: &AppHandle) {
+    let mut s = settings::load(app);
+    s.blind = !s.blind;
+    settings::save(app, &s);
+    refresh_privacy_item(app);
+    bubble::say(
+        app,
+        if s.blind {
+            "Vale, ya no miro lo que haces. Cuando quieras algo, háblame."
+        } else {
+            "¡Vuelvo a ver lo que haces! Si veo en qué ayudarte, te lo digo."
+        },
+    );
 }
 
 /// Excluye la app activa (o la vuelve a permitir). El texto del menú dice

@@ -31,6 +31,9 @@ pub struct Content {
     pub can_look: bool,
     /// App que la persona estaba usando, para el texto del campo.
     pub app: Option<String>,
+    /// Pregunta que el bocadillo envía sola al abrirse (al aceptar una
+    /// propuesta de Coma).
+    pub auto_ask: Option<String>,
     /// Se cierra solo tras este tiempo (sin botones ni campo de texto).
     pub ttl_ms: Option<u64>,
 }

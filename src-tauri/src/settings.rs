@@ -20,6 +20,10 @@ pub struct Settings {
     /// que nunca mira (gestores de contraseñas, ventanas privadas).
     #[serde(default)]
     pub excluded_apps: Vec<String>,
+    /// Opción avanzada: Coma no ve lo que haces (ni la app, ni la pantalla,
+    /// ni lo copiado) y no toma la iniciativa; solo charla cuando le hablas.
+    #[serde(default)]
+    pub blind: bool,
     /// URL de un modelo distinto al de serie (opcional).
     #[serde(default)]
     pub model_url: Option<String>,

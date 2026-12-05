@@ -13,6 +13,7 @@ use crate::brain::{Brain, BrainError, Role, Turn};
 use crate::bubble::{self, Button, Content};
 use crate::model::{self, ModelSpec};
 use crate::context::{self, Extra};
+use crate::initiative::{self, Initiative};
 use crate::sensors::{ActiveApp, ForegroundSensor, ScreenReader};
 use crate::{privacy, sensors, settings, tray, PET};
 
@@ -40,6 +41,8 @@ pub struct Coma {
     pub dnd_until: Mutex<Option<Instant>>,
     /// Escondida porque hay una app a pantalla completa.
     pub hidden_for_fullscreen: AtomicBool,
+    /// Cuándo mirar por su cuenta y qué ha ofrecido.
+    pub initiative: Mutex<Initiative>,
 }
 
 /// La conversación se olvida tras un rato sin hablar.
@@ -66,6 +69,7 @@ impl Coma {
             extra: Mutex::new(Extra::default()),
             dnd_until: Mutex::new(None),
             hidden_for_fullscreen: AtomicBool::new(false),
+            initiative: Mutex::new(Initiative::default()),
         }
     }
 
@@ -73,10 +77,15 @@ impl Coma {
         *self.model.lock().unwrap()
     }
 
-    /// La app activa, salvo que sea privada: entonces Coma no sabe nada de ella.
+    /// La app activa, salvo que sea privada o que la persona haya pedido que
+    /// Coma no vea lo que hace: entonces Coma no sabe nada de ella.
     pub fn visible_app(&self, app: &AppHandle) -> Option<ActiveApp> {
+        let s = settings::load(app);
+        if s.blind {
+            return None;
+        }
         let active = self.foreground.active()?;
-        (!privacy::is_private(&active, &settings::load(app).excluded_apps)).then_some(active)
+        (!privacy::is_private(&active, &s.excluded_apps)).then_some(active)
     }
 
     pub fn dnd(&self) -> bool {
@@ -123,6 +132,15 @@ pub fn start(app: &AppHandle) {
 // bloquea la app entera (wry#583).
 #[tauri::command]
 pub async fn bubble_choice(app: AppHandle, id: String) {
+    match id.as_str() {
+        "help" => return accept_offer(&app),
+        "later" => {
+            app.state::<Coma>().initiative.lock().unwrap().declined();
+            bubble::hide(&app);
+            return;
+        }
+        _ => {}
+    }
     let mut s = settings::load(&app);
     match id.as_str() {
         "stay" => {
@@ -209,14 +227,16 @@ pub async fn open_ask(app: AppHandle) {
     }
     match coma.status() {
         ModelStatus::Ready => {
-            let clip = read_clipboard();
+            // Si Coma ve lo que haces, mira la pantalla y lo copiado por su
+            // cuenta; si no, puedes darle lo copiado tú.
+            let watching = !settings::load(&app).blind;
+            let clip = if watching { None } else { read_clipboard() };
             let visible = coma.visible_app(&app);
             bubble::show(
                 &app,
                 Content {
                     input: true,
                     clipboard: clip.as_deref().map(context::preview),
-                    can_look: coma.screen.is_some() && visible.is_some(),
                     app: visible.map(|a| a.name),
                     ..Default::default()
                 },
@@ -253,16 +273,21 @@ pub async fn ask(
     }
     let coma = app.state::<Coma>();
     let active = coma.visible_app(&app);
+    // Si Coma ve lo que haces, mira la ventana y lo que acabas de copiar
+    // sin que se lo pidas. Si algo falla al mirar, contesta igual.
+    let watching = !settings::load(&app).blind;
+    let auto = watching && active.is_some();
+    let use_clipboard =
+        use_clipboard || (watching && coma.initiative.lock().unwrap().clipboard_is_fresh(Instant::now()));
 
-    // Primero lo que pide la persona: lo copiado y, si quiere, la pantalla.
     let mut fresh = Extra::default();
     if use_clipboard {
         fresh.clipboard = read_clipboard();
     }
-    if look {
-        if active.is_none() {
-            return Err("Esa ventana es privada: no la miro.".into());
-        }
+    if look && active.is_none() {
+        return Err("Esa ventana es privada: no la miro.".into());
+    }
+    if look || auto {
         if let Some(reader) = coma.screen.clone() {
             pet_state(&app, "looking");
             let read = tauri::async_runtime::spawn_blocking(move || reader.read()).await;
@@ -270,10 +295,12 @@ pub async fn ask(
             match read {
                 Ok(Ok(text)) => match context::tidy(&text) {
                     Some(t) => fresh.screen = Some(t),
-                    None => return Err("He mirado, pero no veo texto en esa ventana.".into()),
+                    None if look => return Err("He mirado, pero no veo texto en esa ventana.".into()),
+                    None => {}
                 },
-                Ok(Err(e)) => return Err(format!("No he podido mirar tu pantalla: {e}.")),
-                Err(_) => return Err("No he podido mirar tu pantalla.".into()),
+                Ok(Err(e)) if look => return Err(format!("No he podido mirar tu pantalla: {e}.")),
+                Err(_) if look => return Err("No he podido mirar tu pantalla.".into()),
+                _ => {}
             }
         }
     }
@@ -392,8 +419,104 @@ fn spawn_behavior(app: &AppHandle) {
                     Action::Walk => walk(&app, now).await,
                 }
             }
+            consider_offer(&app, idle, quiet);
         }
     });
+}
+
+/// Si Coma ve lo que haces y llevas un rato en la misma ventana, la mira y
+/// le pregunta al modelo si hay algo en lo que echarte una mano. Solo habla
+/// si lo hay; si no, se calla y espera a que cambies de ventana.
+fn consider_offer(app: &AppHandle, idle: u64, quiet: bool) {
+    let coma = app.state::<Coma>();
+    if settings::load(app).blind {
+        return;
+    }
+    let now = Instant::now();
+    coma.initiative.lock().unwrap().note_clipboard(read_clipboard().as_deref(), now);
+    if quiet || idle >= initiative::AWAY_AFTER_S || coma.status() != ModelStatus::Ready {
+        return;
+    }
+    let Some(reader) = coma.screen.clone() else { return };
+    let Some(active) = coma.visible_app(app) else { return };
+    let window = format!("{}|{}", active.process, active.title);
+    {
+        let mut ini = coma.initiative.lock().unwrap();
+        if !ini.should_consider(&window, now) {
+            return;
+        }
+        ini.busy = true;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let coma = app.state::<Coma>();
+        let screen = tauri::async_runtime::spawn_blocking(move || reader.read())
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .and_then(|t| context::tidy(&t));
+        let fresh_clip = coma.initiative.lock().unwrap().clipboard_is_fresh(Instant::now());
+        let extra = Extra { screen, clipboard: if fresh_clip { read_clipboard() } else { None } };
+        let msg = context::compose(Some(&active), &extra, initiative::ASK_FOR_OFFER);
+        let mut out = String::new();
+        let result = coma
+            .brain
+            .reply(vec![Turn { role: Role::User, content: msg }], Box::new(|t: &str| out.push_str(t)))
+            .await;
+        coma.initiative.lock().unwrap().busy = false;
+        if let Err(e) = result {
+            eprintln!("iniciativa: {e}");
+            return;
+        }
+        eprintln!("iniciativa [{window}]: {out}");
+        let Some(offer) = initiative::clean_offer(&out) else { return };
+        // Mientras pensaba, puede que ya estés en otra cosa.
+        let still_here = coma.visible_app(&app).is_some_and(|a| format!("{}|{}", a.process, a.title) == window);
+        if !still_here || bubble::is_busy(&app) || coma.dnd() || coma.paused.load(Ordering::Relaxed) {
+            return;
+        }
+        coma.initiative.lock().unwrap().offered(offer.clone(), Instant::now());
+        pet_state(&app, "happy");
+        bubble::show(
+            &app,
+            Content {
+                text: offer,
+                buttons: vec![Button { id: "help", label: "Sí, ayúdame" }, Button { id: "later", label: "Ahora no" }],
+                ttl_ms: Some(initiative::OFFER_TTL_MS),
+                ..Default::default()
+            },
+        );
+    });
+}
+
+/// Aceptas la propuesta: la conversación sigue desde ella, mirando otra vez
+/// la ventana, como si hubieras contestado «Sí».
+fn accept_offer(app: &AppHandle) {
+    let coma = app.state::<Coma>();
+    let offer = {
+        let mut ini = coma.initiative.lock().unwrap();
+        ini.accepted();
+        ini.offer.take()
+    };
+    let Some(offer) = offer else { return bubble::hide(app) };
+    {
+        let mut h = coma.history.lock().unwrap();
+        if h.1.elapsed() > FORGET_AFTER {
+            h.0.clear();
+        }
+        h.0.push(Turn { role: Role::User, content: initiative::ASK_FOR_OFFER.into() });
+        h.0.push(Turn { role: Role::Assistant, content: offer });
+        h.1 = Instant::now();
+    }
+    bubble::show(
+        app,
+        Content {
+            input: true,
+            auto_ask: Some("Sí, por favor.".into()),
+            app: coma.visible_app(app).map(|a| a.name),
+            ..Default::default()
+        },
+    );
 }
 
 /// Paseíto por el borde de abajo: unos pasos a un lado, sin salirse del
