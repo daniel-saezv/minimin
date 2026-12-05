@@ -9,7 +9,7 @@ export default defineConfig({
     minify: true,
     sourcemap: false,
     rollupOptions: {
-      input: { main: "index.html", bubble: "bubble.html" },
+      input: { main: "index.html", bubble: "bubble.html", hilo: "hilo.html" },
     },
   },
 });

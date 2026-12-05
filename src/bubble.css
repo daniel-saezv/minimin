@@ -47,6 +47,14 @@ body {
 .bubble.leaving {
   animation: out 0.18s ease-in forwards;
 }
+.bubble.link {
+  cursor: pointer;
+}
+.bubble.link .text::after {
+  content: " →";
+  color: var(--accent);
+  font-weight: 600;
+}
 .text {
   margin: 0;
   white-space: pre-wrap;
@@ -81,30 +89,6 @@ button.main {
   border-color: var(--accent);
   color: #fff;
 }
-input:focus-visible {
-  outline: none;
-  border-bottom-color: var(--accent);
-}
-button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.ask {
-  margin: 0;
-}
-.text:not(:empty) + .buttons:empty + .ask {
-  margin-top: 8px;
-}
-input {
-  width: 230px;
-  font: inherit;
-  border: 0;
-  border-bottom: 2px solid #c9cbe0;
-  padding: 4px 2px;
-  outline: none;
-  background: transparent;
-  color: var(--ink);
-}
 .dots::after {
   content: "…";
   opacity: 0.6;
@@ -119,25 +103,3 @@ input {
   .bubble, .bubble.leaving { animation: none; }
 }
 
-.chips {
-  display: flex;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-.chips[hidden],
-.chip[hidden] {
-  display: none;
-}
-.chip {
-  font-size: 12px;
-  font-weight: 600;
-  padding: 3px 10px;
-  border-width: 1.5px;
-  border-color: #c9cbe0;
-  color: #5b5f86;
-}
-.chip[aria-pressed="true"] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-}

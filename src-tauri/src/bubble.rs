@@ -1,5 +1,6 @@
-//! El bocadillo vive en su propia ventana pequeña. Se crea cuando Coma tiene
-//! algo que decir y se destruye al cerrarse, así no ocupa memoria en reposo.
+//! El bocadillo anuncia en una línea («Te he dejado 3 cosas listas») y se va
+//! solo; un clic abre el Hilo, donde está todo. No hace de chat. Vive en su
+//! propia ventana pequeña, que se destruye al cerrarse.
 
 use std::sync::Mutex;
 
@@ -10,7 +11,7 @@ use crate::PET;
 
 pub const BUBBLE: &str = "bubble";
 const WIDTH: f64 = 290.0;
-const HEIGHT: f64 = 190.0;
+const HEIGHT: f64 = 150.0;
 
 #[derive(Clone, Serialize)]
 pub struct Button {
@@ -23,16 +24,10 @@ pub struct Content {
     pub seq: u64,
     pub text: String,
     pub buttons: Vec<Button>,
-    /// Muestra un campo para escribir a Coma.
-    pub input: bool,
-    /// Vista previa de lo copiado, para ofrecer "Usar lo copiado".
-    pub clipboard: Option<String>,
-    /// Se puede pedir a Coma que mire la pantalla.
-    pub can_look: bool,
-    /// App que la persona estaba usando, para el texto del campo.
-    pub app: Option<String>,
-    /// Se cierra solo tras este tiempo (sin botones ni campo de texto).
+    /// Se cierra solo tras este tiempo (sin botones).
     pub ttl_ms: Option<u64>,
+    /// Un clic en el texto abre el Hilo.
+    pub opens_hilo: bool,
 }
 
 #[derive(Default)]
@@ -55,10 +50,20 @@ pub fn say(app: &AppHandle, text: impl Into<String>) {
     show(app, Content::say(text, ttl));
 }
 
+/// Anuncio de tarjetas nuevas: una línea que abre el Hilo al pulsarla.
+pub fn herald(app: &AppHandle, text: impl Into<String>) {
+    if crate::hilo::is_open(app) || is_busy(app) || app.state::<crate::coma::Coma>().quiet() {
+        return;
+    }
+    let text = text.into();
+    let ttl = reading_time_ms(&text).max(8000);
+    show(app, Content { text, ttl_ms: Some(ttl), opens_hilo: true, ..Default::default() });
+}
+
 pub fn is_busy(app: &AppHandle) -> bool {
     let state = app.state::<BubbleState>();
     let c = state.0.lock().unwrap();
-    app.get_webview_window(BUBBLE).is_some() && (c.input || !c.buttons.is_empty())
+    app.get_webview_window(BUBBLE).is_some() && !c.buttons.is_empty()
 }
 
 pub fn show(app: &AppHandle, mut content: Content) {
@@ -82,7 +87,7 @@ pub fn show(app: &AppHandle, mut content: Content) {
             .always_on_top(true)
             .skip_taskbar(true)
             .visible(false)
-            .focused(content.input)
+            .focused(false)
             .build()
         {
             Ok(w) => w,
@@ -94,9 +99,6 @@ pub fn show(app: &AppHandle, mut content: Content) {
     };
     place(app, &win);
     let _ = win.show();
-    if content.input {
-        let _ = win.set_focus();
-    }
     // Si la ventana acaba de crearse, la página pedirá el contenido al cargar.
     let _ = app.emit_to(BUBBLE, "bubble://update", content);
 }
@@ -107,7 +109,6 @@ pub fn hide(app: &AppHandle) {
     }
     let state = app.state::<BubbleState>();
     let mut c = state.0.lock().unwrap();
-    c.input = false;
     c.buttons.clear();
 }
 
@@ -142,4 +143,10 @@ pub async fn bubble_close(app: AppHandle, seq: u64) {
     if current == seq {
         hide(&app);
     }
+}
+
+#[tauri::command]
+pub async fn bubble_open_hilo(app: AppHandle) {
+    hide(&app);
+    crate::hilo::open(&app, false);
 }

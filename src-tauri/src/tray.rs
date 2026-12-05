@@ -1,54 +1,46 @@
 use std::sync::Mutex;
 
-use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
-use crate::{bubble, coma::Coma, hardware, model, settings, PET};
+use crate::{bubble, coma::Coma, hilo, recipes, settings, PET};
 
 /// Entradas del menú que cambian de texto o de marca.
 struct Items {
     pause: Mutex<MenuItem<Wry>>,
     dnd: Mutex<CheckMenuItem<Wry>>,
     privacy: Mutex<MenuItem<Wry>>,
-    brains: Mutex<Vec<CheckMenuItem<Wry>>>,
+    notices: Mutex<Vec<CheckMenuItem<Wry>>>,
 }
 
 const DND_FOR: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Abrir el Hilo", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", "Pausar a Coma", true, None::<&str>)?;
-    // Cerebro: automático según la RAM, o uno fijo para probar.
-    let s = settings::load(app);
-    let current = s.model.as_deref().filter(|id| *id != "auto");
-    let profile = hardware::Profile::detect();
-    let auto_label = format!(
-        "Cerebro automático ({}, {:.0} GB de RAM)",
-        if model::for_tier(profile.tier).id == model::SMALL.id { "pequeño" } else { "mediano" },
-        profile.ram_gb
-    );
-    let mut brains = vec![CheckMenuItem::with_id(app, "model:auto", auto_label, true, current.is_none(), None::<&str>)?];
-    for m in model::MODELS {
-        brains.push(CheckMenuItem::with_id(app, format!("model:{}", m.id), m.label, true, current == Some(m.id), None::<&str>)?);
-    }
-    let gpu = CheckMenuItem::with_id(app, "gpu", "Usar la tarjeta gráfica si hay", true, !s.cpu_only, None::<&str>)?;
     let dnd = CheckMenuItem::with_id(app, "dnd", "No molestar durante 1 hora", true, false, None::<&str>)?;
     let privacy = MenuItem::with_id(app, "privacy", "No mirar esta app", false, None::<&str>)?;
+    // Avisos: una casilla por receta, para silenciar las que no quieras.
+    let muted = settings::load(app).muted;
+    let mut notices = Vec::new();
+    for r in recipes::mutable() {
+        let on = !muted.iter().any(|m| m == r.id());
+        notices.push(CheckMenuItem::with_id(app, format!("notice:{}", r.id()), r.label().unwrap_or_default(), true, on, None::<&str>)?);
+    }
+    let notice_refs: Vec<&dyn IsMenuItem<Wry>> = notices.iter().map(|n| n as &dyn IsMenuItem<Wry>).collect();
+    let notices_menu = Submenu::with_items(app, "Avisos", true, &notice_refs)?;
     let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
-    let mut items: Vec<&dyn IsMenuItem<Wry>> = vec![&pause, &dnd, &sep1, &privacy, &sep2];
-    items.extend(brains.iter().map(|b| b as &dyn IsMenuItem<Wry>));
-    items.push(&gpu);
-    items.extend([&sep3 as &dyn IsMenuItem<Wry>, &quit]);
-    let menu = Menu::with_items(app, &items)?;
+    let menu = Menu::with_items(app, &[&open, &sep1, &pause, &dnd, &sep2, &privacy, &notices_menu, &sep3, &quit])?;
 
     app.manage(Items {
         pause: Mutex::new(pause),
         dnd: Mutex::new(dnd),
         privacy: Mutex::new(privacy),
-        brains: Mutex::new(brains.clone()),
+        notices: Mutex::new(notices),
     });
 
     let mut builder = TrayIconBuilder::with_id("coma")
@@ -56,31 +48,30 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move { hilo::open(&app, false) });
+            }
             "pause" => toggle(app),
             "dnd" => toggle_dnd(app),
             "privacy" => toggle_privacy(app),
-            "gpu" => {
-                let mut s = settings::load(app);
-                s.cpu_only = !s.cpu_only;
-                settings::save(app, &s);
-                app.restart();
-            }
             "quit" => app.exit(0),
             id => {
-                if let Some(m) = id.strip_prefix("model:") {
-                    switch_model(app, m);
+                if let Some(r) = id.strip_prefix("notice:") {
+                    toggle_notice(app, r);
                 }
             }
         })
         .on_tray_icon_event(|tray, event| {
-            // Clic izquierdo en el icono: pausar o despertar a Coma.
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                toggle(tray.app_handle());
+            // Clic izquierdo en el icono: abrir el Hilo (o despertar a Coma).
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                let app = tray.app_handle().clone();
+                let paused = app.state::<Coma>().paused.load(std::sync::atomic::Ordering::Relaxed);
+                if paused {
+                    set_paused(&app, false);
+                } else {
+                    tauri::async_runtime::spawn(async move { hilo::toggle(&app) });
+                }
             }
         });
     if let Some(icon) = app.default_window_icon() {
@@ -91,10 +82,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn toggle(app: &AppHandle) {
-    let visible = app
-        .get_webview_window(PET)
-        .and_then(|w| w.is_visible().ok())
-        .unwrap_or(true);
+    let visible = app.get_webview_window(PET).and_then(|w| w.is_visible().ok()).unwrap_or(true);
     set_paused(app, visible);
 }
 
@@ -111,6 +99,7 @@ pub fn set_paused(app: &AppHandle, paused: bool) {
     }
     if paused {
         bubble::hide(app);
+        hilo::close(app);
     }
     if let Some(coma) = app.try_state::<Coma>() {
         coma.paused.store(paused, std::sync::atomic::Ordering::Relaxed);
@@ -124,25 +113,25 @@ pub fn set_tooltip(app: &AppHandle, text: &str) {
     }
 }
 
-/// Cambia de cerebro y reinicia Coma para cargarlo. Si no está descargado,
-/// al arrancar lo descarga con su barrita de progreso.
-fn switch_model(app: &AppHandle, id: &str) {
+fn toggle_notice(app: &AppHandle, recipe: &str) {
     let mut s = settings::load(app);
-    let new = (id != "auto").then(|| id.to_string());
-    if s.model.as_deref().filter(|m| *m != "auto") == new.as_deref() {
-        // Pulsar el ya elegido lo desmarcaría: se vuelve a marcar.
-        if let Some(items) = app.try_state::<Items>() {
-            for b in items.brains.lock().unwrap().iter() {
-                if b.id().as_ref() == format!("model:{id}") {
-                    let _ = b.set_checked(true);
-                }
-            }
-        }
-        return;
+    if s.muted.iter().any(|m| m == recipe) {
+        s.muted.retain(|m| m != recipe);
+    } else {
+        s.muted.push(recipe.to_string());
     }
-    s.model = new;
     settings::save(app, &s);
-    app.restart();
+    refresh_muted(app);
+}
+
+/// Pone las casillas de «Avisos» como dicen los ajustes.
+pub fn refresh_muted(app: &AppHandle) {
+    let Some(items) = app.try_state::<Items>() else { return };
+    let muted = settings::load(app).muted;
+    for item in items.notices.lock().unwrap().iter() {
+        let id = item.id().as_ref().trim_start_matches("notice:").to_string();
+        let _ = item.set_checked(!muted.contains(&id));
+    }
 }
 
 fn toggle_dnd(app: &AppHandle) {
@@ -188,7 +177,7 @@ fn toggle_privacy(app: &AppHandle) {
         if was {
             format!("Vale, vuelvo a poder ayudarte con {}.", active.name)
         } else {
-            format!("Hecho: no miraré {} ni sabré que la usas.", active.name)
+            format!("Hecho: no miraré {} ni lo que copies en ella.", active.name)
         },
     );
 }

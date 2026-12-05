@@ -1,22 +1,24 @@
-//! Lo que hace Coma: bienvenida, descarga del modelo, conversación y reglas.
+//! El estado de Coma y su vida: bienvenida, descarga de los modelos, sueño,
+//! paseos y esconderse con pantalla completa. Lo que hace por ti vive en
+//! las recetas (`recipes/`) y se ve en el Hilo.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_autostart::ManagerExt;
 
-use crate::behavior::{self, Action, Behavior, Inputs, Rules};
-use crate::brain::{Brain, BrainError, Role, Turn};
+use crate::behavior::{Action, Behavior, Inputs, Rules};
+use crate::brain::Brains;
 use crate::bubble::{self, Button, Content};
 use crate::model::{self, ModelSpec};
-use crate::context::{self, Extra};
 use crate::sensors::{ActiveApp, ForegroundSensor, ScreenReader};
-use crate::{privacy, sensors, settings, tray, PET};
+use crate::{cards, hilo, privacy, recipes, sensors, settings, tray, PET};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ModelStatus {
     Missing,
     Downloading(u8),
@@ -26,51 +28,63 @@ pub enum ModelStatus {
 
 pub struct Coma {
     pub paused: AtomicBool,
-    pub model: Mutex<ModelStatus>,
-    pub brain: Arc<dyn Brain>,
-    history: Mutex<(Vec<Turn>, Instant)>,
-    model_dir: std::path::PathBuf,
-    spec: &'static ModelSpec,
+    models: Mutex<HashMap<&'static str, ModelStatus>>,
+    needed: Vec<&'static ModelSpec>,
+    downloading: AtomicBool,
+    pub brains: Brains,
+    pub model_dir: PathBuf,
     pub foreground: Box<dyn ForegroundSensor>,
-    screen: Option<Arc<dyn ScreenReader>>,
-    /// Lo copiado o leído de pantalla en esta conversación: las preguntas
-    /// siguientes ("¿y el segundo punto?") lo siguen teniendo delante.
-    extra: Mutex<Extra>,
+    pub screen: Option<Arc<dyn ScreenReader>>,
     /// "No molestar" activo hasta este momento.
     pub dnd_until: Mutex<Option<Instant>>,
     /// Escondida porque hay una app a pantalla completa.
     pub hidden_for_fullscreen: AtomicBool,
+    /// Segundos sin tocar teclado ni ratón (último tick).
+    pub idle_s: AtomicU64,
 }
 
-/// La conversación se olvida tras un rato sin hablar.
-const FORGET_AFTER: Duration = Duration::from_secs(10 * 60);
-const MAX_TURNS: usize = 6;
-
 impl Coma {
-    pub fn new(
-        brain: Arc<dyn Brain>,
-        model_dir: std::path::PathBuf,
-        spec: &'static ModelSpec,
-        foreground: Box<dyn ForegroundSensor>,
-    ) -> Self {
-        let ready = model::is_ready(&model_dir, spec);
+    pub fn new(brains: Brains, model_dir: PathBuf, needed: Vec<&'static ModelSpec>, foreground: Box<dyn ForegroundSensor>) -> Self {
+        let models = needed
+            .iter()
+            .map(|m| (m.id, if model::is_ready(&model_dir, m) { ModelStatus::Ready } else { ModelStatus::Missing }))
+            .collect();
         Self {
             paused: AtomicBool::new(false),
-            model: Mutex::new(if ready { ModelStatus::Ready } else { ModelStatus::Missing }),
-            brain,
-            history: Mutex::new((Vec::new(), Instant::now())),
+            models: Mutex::new(models),
+            needed,
+            downloading: AtomicBool::new(false),
+            brains,
             model_dir,
-            spec,
             foreground,
             screen: sensors::screen_reader().map(Arc::from),
-            extra: Mutex::new(Extra::default()),
             dnd_until: Mutex::new(None),
             hidden_for_fullscreen: AtomicBool::new(false),
+            idle_s: AtomicU64::new(0),
         }
     }
 
-    fn status(&self) -> ModelStatus {
-        *self.model.lock().unwrap()
+    fn status(&self, m: &ModelSpec) -> ModelStatus {
+        self.models.lock().unwrap().get(m.id).copied().unwrap_or(ModelStatus::Missing)
+    }
+
+    fn set_status(&self, m: &ModelSpec, s: ModelStatus) {
+        self.models.lock().unwrap().insert(m.id, s);
+    }
+
+    fn all_ready(&self) -> bool {
+        self.needed.iter().all(|m| self.status(m) == ModelStatus::Ready)
+    }
+
+    /// Porcentaje de descarga si aún no sabe escribir (ningún modelo listo).
+    pub fn learning(&self) -> Option<u8> {
+        if self.needed.iter().any(|m| self.status(m) == ModelStatus::Ready) {
+            return None;
+        }
+        self.needed.iter().find_map(|m| match self.status(m) {
+            ModelStatus::Downloading(p) => Some(p),
+            _ => None,
+        })
     }
 
     /// La app activa, salvo que sea privada: entonces Coma no sabe nada de ella.
@@ -86,16 +100,20 @@ impl Coma {
         }
         until.is_some()
     }
+
+    /// No es momento de hablar: en pausa, no molestar o pantalla completa.
+    pub fn quiet(&self) -> bool {
+        self.paused.load(Ordering::Relaxed) || self.dnd() || self.hidden_for_fullscreen.load(Ordering::Relaxed)
+    }
 }
 
 pub fn pet_state(app: &AppHandle, state: &str) {
     let _ = app.emit_to(PET, "coma://state", state);
 }
 
-/// Arranque: bienvenida la primera vez; si no, retoma la descarga pendiente.
+/// Arranque: bienvenida la primera vez; si no, retoma lo pendiente.
 pub fn start(app: &AppHandle) {
     let s = settings::load(app);
-    let coma = app.state::<Coma>();
     if !s.onboarded {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -103,243 +121,129 @@ pub fn start(app: &AppHandle) {
             bubble::show(
                 &app,
                 Content {
-                    text: "¡Hola! Soy Coma, la pausa que te acompaña. ¿Me quedo contigo? Me despertaré cuando enciendas el ordenador.".into(),
-                    buttons: vec![
-                        Button { id: "stay", label: "Sí, quédate" },
-                        Button { id: "today", label: "Solo hoy" },
-                    ],
+                    text: "¡Hola! Soy Coma. Te dejo hechas las cosas pequeñas del ordenador: ordenar Descargas, apuntar citas, recordarte cosas. ¿Me quedo contigo?".into(),
+                    buttons: vec![Button { id: "stay", label: "Sí, quédate" }, Button { id: "today", label: "Solo hoy" }],
                     ..Default::default()
                 },
             );
         });
-    } else if coma.status() != ModelStatus::Ready {
-        start_download(app);
+    } else {
+        start_downloads(app);
+        if !s.welcomed {
+            recipes::bienvenida::show(app);
+        } else {
+            after_welcome(app);
+        }
     }
-    spawn_behavior(app);
+    cards::refresh(app);
+    spawn_life(app);
 }
 
-// Los comandos que pueden crear la ventana del bocadillo son async: en
-// Windows, crear una ventana desde un comando síncrono (hilo principal)
-// bloquea la app entera (wry#583).
+// Los comandos que pueden crear ventanas son async: en Windows, crear una
+// ventana desde un comando síncrono (hilo principal) bloquea la app (wry#583).
 #[tauri::command]
 pub async fn bubble_choice(app: AppHandle, id: String) {
     let mut s = settings::load(&app);
-    match id.as_str() {
-        "stay" => {
-            if let Err(e) = app.autolaunch().enable() {
-                eprintln!("no se pudo activar el arranque automático: {e}");
-            }
-            bubble::say(&app, "¡Bien! Mientras aprendo a hablar, que tardo unos minutos, te avisaré para hacer pausas.");
+    if id == "stay" {
+        if let Err(e) = app.autolaunch().enable() {
+            eprintln!("no se pudo activar el arranque automático: {e}");
         }
-        _ => bubble::say(&app, "Vale, hoy me quedo. Mientras aprendo a hablar, te avisaré para hacer pausas."),
     }
     s.onboarded = true;
     settings::save(&app, &s);
+    bubble::hide(&app);
     pet_state(&app, "happy");
-    start_download(&app);
+    start_downloads(&app);
+    recipes::bienvenida::show(&app);
+    hilo::open(&app, false);
 }
 
-pub fn start_download(app: &AppHandle) {
+/// Tras las tres preguntas (o al arrancar si ya se hicieron): cada receta
+/// empieza a mirar lo suyo.
+pub fn after_welcome(_app: &AppHandle) {}
+
+/// Descarga en orden lo que falta: primero el modelo pequeño, que da
+/// servicio antes; luego el que redacta, sin barra ni avisos.
+pub fn start_downloads(app: &AppHandle) {
     let coma = app.state::<Coma>();
-    {
-        let mut st = coma.model.lock().unwrap();
-        if matches!(*st, ModelStatus::Downloading(_) | ModelStatus::Ready) {
-            return;
-        }
-        *st = ModelStatus::Downloading(0);
+    if coma.all_ready() || coma.downloading.swap(true, Ordering::SeqCst) {
+        return;
     }
-    let dir = coma.model_dir.clone();
-    let spec = coma.spec;
-    let url = settings::load(app).model_url;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let mut last_pct = u8::MAX;
-        let progress_app = app.clone();
-        let result = model::download(&dir, spec, url.as_deref(), |p| {
-            let pct = p.percent();
-            if pct == last_pct {
-                return;
-            }
-            last_pct = pct;
-            *progress_app.state::<Coma>().model.lock().unwrap() = ModelStatus::Downloading(pct);
-            let _ = progress_app.emit_to(PET, "coma://download", pct);
-            tray::set_tooltip(&progress_app, &format!("Coma · aprendiendo a hablar {pct}%"));
-        })
-        .await;
         let coma = app.state::<Coma>();
-        match result {
-            Ok(_) => {
-                *coma.model.lock().unwrap() = ModelStatus::Ready;
-                let _ = app.emit_to(PET, "coma://download", 100);
-                tray::set_tooltip(&app, "Coma");
-                pet_state(&app, "happy");
-                if !bubble::is_busy(&app) {
-                    bubble::say(&app, "¡Ya sé hablar! Haz clic en mí cuando quieras preguntarme algo.");
+        let url = settings::load(&app).model_url;
+        let mut failed = false;
+        for (i, spec) in coma.needed.clone().into_iter().enumerate() {
+            if coma.status(spec) == ModelStatus::Ready {
+                continue;
+            }
+            let first = i == 0;
+            coma.set_status(spec, ModelStatus::Downloading(0));
+            let mut last = u8::MAX;
+            let progress_app = app.clone();
+            let result = model::download(&coma.model_dir, spec, if first { url.as_deref() } else { None }, |p| {
+                let pct = p.percent();
+                if pct == last {
+                    return;
+                }
+                last = pct;
+                progress_app.state::<Coma>().set_status(spec, ModelStatus::Downloading(pct));
+                if first {
+                    let _ = progress_app.emit_to(PET, "coma://download", pct);
+                    let _ = progress_app.emit_to(hilo::HILO, "hilo://learning", pct);
+                    tray::set_tooltip(&progress_app, &format!("Coma · aprendiendo a escribir {pct}%"));
+                }
+            })
+            .await;
+            match result {
+                Ok(_) => {
+                    coma.set_status(spec, ModelStatus::Ready);
+                    if first {
+                        let _ = app.emit_to(PET, "coma://download", 100);
+                        let _ = app.emit_to(hilo::HILO, "hilo://learning", 100);
+                        tray::set_tooltip(&app, "Coma");
+                        pet_state(&app, "happy");
+                        cards::note(&app, "bienvenida", "He aprendido a escribir: ya puedes pedirme cosas en el Hilo.".into(), None);
+                    }
+                }
+                Err(e) => {
+                    eprintln!("descarga de {}: {e}", spec.file);
+                    coma.set_status(spec, ModelStatus::Failed);
+                    if first {
+                        tray::set_tooltip(&app, "Coma · sin conexión para aprender a escribir");
+                    }
+                    failed = true;
+                    break;
                 }
             }
-            Err(e) => {
-                eprintln!("descarga del modelo: {e}");
-                *coma.model.lock().unwrap() = ModelStatus::Failed;
-                tray::set_tooltip(&app, "Coma · sin conexión para aprender a hablar");
-                bubble::say(&app, "No he podido terminar de aprender a hablar. Lo vuelvo a intentar en un rato.");
-                let retry = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(Duration::from_secs(10 * 60)).await;
-                    if retry.state::<Coma>().status() == ModelStatus::Failed {
-                        start_download(&retry);
-                    }
-                });
-            }
+        }
+        coma.downloading.store(false, Ordering::SeqCst);
+        if failed {
+            tokio::time::sleep(Duration::from_secs(10 * 60)).await;
+            start_downloads(&app);
         }
     });
 }
 
-/// Atajo de teclado: Coma se despierta y abre el campo para preguntarle.
+/// Atajo de teclado: abre el Hilo con el campo para escribir.
 pub async fn summon(app: AppHandle) {
     pet_state(&app, "awake");
-    open_ask(app).await;
+    hilo::open(&app, true);
 }
 
-/// Clic en Coma: abrir el campo para preguntarle, si ya sabe hablar.
+/// Clic en Coma: abre o cierra su Hilo.
 #[tauri::command]
-pub async fn open_ask(app: AppHandle) {
-    let coma = app.state::<Coma>();
-    if coma.paused.load(Ordering::Relaxed) {
+pub async fn pet_click(app: AppHandle) {
+    if app.state::<Coma>().paused.load(Ordering::Relaxed) {
         return;
     }
-    match coma.status() {
-        ModelStatus::Ready => {
-            let clip = read_clipboard();
-            let visible = coma.visible_app(&app);
-            bubble::show(
-                &app,
-                Content {
-                    input: true,
-                    clipboard: clip.as_deref().map(context::preview),
-                    can_look: coma.screen.is_some() && visible.is_some(),
-                    app: visible.map(|a| a.name),
-                    ..Default::default()
-                },
-            )
-        }
-        ModelStatus::Downloading(p) => {
-            bubble::say(&app, format!("Todavía estoy aprendiendo a hablar ({p}%). Te aviso cuando acabe."))
-        }
-        ModelStatus::Missing | ModelStatus::Failed => {
-            if settings::load(&app).onboarded {
-                bubble::say(&app, "Aún no sé hablar. Voy a intentar aprender ahora mismo.");
-                start_download(&app);
-            }
-        }
-    }
+    hilo::toggle(&app);
 }
 
-fn read_clipboard() -> Option<String> {
-    let text = arboard::Clipboard::new().ok()?.get_text().ok()?;
-    context::tidy(&text)
-}
-
-#[tauri::command]
-pub async fn ask(
-    app: AppHandle,
-    question: String,
-    use_clipboard: bool,
-    look: bool,
-    on_token: Channel<String>,
-) -> Result<(), String> {
-    let question = question.trim().to_string();
-    if question.is_empty() {
-        return Ok(());
-    }
-    let coma = app.state::<Coma>();
-    let active = coma.visible_app(&app);
-
-    // Primero lo que pide la persona: lo copiado y, si quiere, la pantalla.
-    let mut fresh = Extra::default();
-    if use_clipboard {
-        fresh.clipboard = read_clipboard();
-    }
-    if look {
-        if active.is_none() {
-            return Err("Esa ventana es privada: no la miro.".into());
-        }
-        if let Some(reader) = coma.screen.clone() {
-            pet_state(&app, "looking");
-            let read = tauri::async_runtime::spawn_blocking(move || reader.read()).await;
-            pet_state(&app, "idle");
-            match read {
-                Ok(Ok(text)) => match context::tidy(&text) {
-                    Some(t) => fresh.screen = Some(t),
-                    None => return Err("He mirado, pero no veo texto en esa ventana.".into()),
-                },
-                Ok(Err(e)) => return Err(format!("No he podido mirar tu pantalla: {e}.")),
-                Err(_) => return Err("No he podido mirar tu pantalla.".into()),
-            }
-        }
-    }
-
-    let (turns, extra) = {
-        let mut h = coma.history.lock().unwrap();
-        let mut extra = coma.extra.lock().unwrap();
-        if h.1.elapsed() > FORGET_AFTER {
-            h.0.clear();
-            *extra = Extra::default();
-        }
-        if !fresh.is_empty() {
-            *extra = fresh;
-        }
-        h.0.push(Turn { role: Role::User, content: question.clone() });
-        let skip = h.0.len().saturating_sub(MAX_TURNS);
-        h.0.drain(..skip);
-        (h.0.clone(), extra.clone())
-    };
-    // El historial guarda la pregunta tal cual; el contexto solo va en la
-    // última, para no repetir el mismo texto largo en cada turno.
-    let mut turns = turns;
-    if let Some(last) = turns.last_mut() {
-        last.content = context::compose(active.as_ref(), &extra, &question);
-    }
-
-    pet_state(&app, "thinking");
-    let mut answer = String::new();
-    let mut first = true;
-    let result = coma
-        .brain
-        .reply(
-            turns,
-            Box::new(|t: &str| {
-                if first {
-                    first = false;
-                    pet_state(&app, "talking");
-                }
-                answer.push_str(t);
-                let _ = on_token.send(t.to_string());
-            }),
-        )
-        .await;
-    pet_state(&app, "idle");
-
-    let mut h = coma.history.lock().unwrap();
-    h.1 = Instant::now();
-    match result {
-        Ok(()) => {
-            h.0.push(Turn { role: Role::Assistant, content: answer });
-            Ok(())
-        }
-        Err(e) => {
-            h.0.pop();
-            eprintln!("cerebro: {e}");
-            Err(match e {
-                BrainError::NotReady => "Todavía estoy aprendiendo a hablar.".into(),
-                BrainError::Engine(_) => "Uy, me he liado. ¿Me lo preguntas otra vez?".into(),
-            })
-        }
-    }
-}
-
-/// Cada 20 s: consulta la inactividad, aplica las reglas y libera el motor
-/// si lleva tiempo sin usarse. No hace nada más entre medias.
-fn spawn_behavior(app: &AppHandle) {
+/// Cada 20 s: consulta la inactividad, duerme o despierta a Coma, libera los
+/// motores que llevan rato sin usarse y avisa a las recetas con horario.
+fn spawn_life(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let sensor = sensors::idle_sensor();
@@ -350,24 +254,18 @@ fn spawn_behavior(app: &AppHandle) {
         loop {
             tick.tick().await;
             let coma = app.state::<Coma>();
-            coma.brain.idle_tick();
+            coma.brains.idle_tick();
+            cards::tick(&app);
             let dnd = coma.dnd();
             tray::set_dnd_checked(&app, dnd);
             if coma.paused.load(Ordering::Relaxed) {
                 continue;
             }
             let Some(idle) = sensor.idle_seconds() else { continue };
+            coma.idle_s.store(idle, Ordering::Relaxed);
             let now = t0.elapsed().as_secs();
-            let local = chrono::Local::now();
-            let quiet = dnd || coma.hidden_for_fullscreen.load(Ordering::Relaxed) || bubble::is_busy(&app);
-            let inputs = Inputs {
-                now,
-                idle,
-                hour: chrono::Timelike::hour(&local) as u8,
-                day: local.date_naive().to_epoch_days() as i64,
-                quiet,
-            };
-            for action in rules.tick(inputs) {
+            let quiet = coma.quiet() || hilo::is_open(&app) || bubble::is_busy(&app);
+            for action in rules.tick(Inputs { now, idle, quiet }) {
                 match action {
                     Action::Sleep => {
                         if !bubble::is_busy(&app) {
@@ -375,20 +273,7 @@ fn spawn_behavior(app: &AppHandle) {
                         }
                         pet_state(&app, "sleeping");
                     }
-                    Action::Wake(greeting) => {
-                        pet_state(&app, "awake");
-                        if let Some(g) = greeting {
-                            bubble::say(&app, behavior::greeting_line(g, now));
-                        }
-                    }
-                    Action::SuggestBreak => {
-                        pet_state(&app, "happy");
-                        bubble::say(&app, behavior::break_line(now));
-                    }
-                    Action::LateNight => {
-                        pet_state(&app, "yawn");
-                        bubble::say(&app, behavior::late_line(now));
-                    }
+                    Action::Wake { away: _ } => pet_state(&app, "awake"),
                     Action::Walk => walk(&app, now).await,
                 }
             }
@@ -400,7 +285,7 @@ fn spawn_behavior(app: &AppHandle) {
 /// área de trabajo. Mueve la ventana ~1,5 s a 30 fps y vuelve a estar quieta.
 async fn walk(app: &AppHandle, seed: u64) {
     let Some(pet) = app.get_webview_window(PET) else { return };
-    if app.get_webview_window(bubble::BUBBLE).is_some() {
+    if app.get_webview_window(bubble::BUBBLE).is_some() || hilo::is_open(app) {
         return;
     }
     let (Ok(pos), Ok(size), Ok(Some(monitor))) = (pet.outer_position(), pet.outer_size(), pet.current_monitor()) else {
@@ -443,6 +328,7 @@ pub fn on_foreground_change(app: &AppHandle) {
     if let Some(pet) = app.get_webview_window(PET) {
         if full {
             bubble::hide(app);
+            hilo::close(app);
             let _ = pet.hide();
         } else {
             let _ = pet.show();
