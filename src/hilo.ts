@@ -29,6 +29,7 @@ type Init = {
   app: string | null;
   learning: number | null;
   focus_input: boolean;
+  can_talk: boolean;
 };
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -42,6 +43,7 @@ const chips = $<HTMLElement>("chips");
 const useClip = $<HTMLButtonElement>("use-clip");
 const look = $<HTMLButtonElement>("look");
 const toastEl = $<HTMLElement>("toast");
+const mic = $<HTMLButtonElement>("mic");
 const learning = $<HTMLElement>("learning");
 const learningText = $<HTMLElement>("learning-text");
 const learningBar = $<HTMLElement>("learning-bar");
@@ -238,6 +240,42 @@ function setChips(init: Init): void {
   chips.hidden = useClip.hidden && look.hidden;
 }
 
+// --- Voz: toca, habla y calla; lo dicho se envía como si lo escribieras ---
+
+let micState: "off" | "on" | "wait" = "off";
+function setMic(state: typeof micState): void {
+  micState = state;
+  mic.classList.toggle("on", state === "on");
+  mic.classList.toggle("wait", state === "wait");
+  mic.setAttribute("aria-pressed", String(state === "on"));
+  input.placeholder = state === "on" ? "Te escucho… (calla y lo envío)" : state === "wait" ? "Entendiendo…" : "Pídele algo a Coma…";
+}
+mic.addEventListener("click", async () => {
+  if (micState === "on") {
+    void invoke("voice_stop");
+    return;
+  }
+  if (micState === "wait") return;
+  try {
+    await invoke("voice_start");
+  } catch (err) {
+    toast(String(err));
+  }
+});
+type Voice = { state: "escuchando" | "pensando" | "listo" | "error"; text?: string };
+void listen<Voice>("hilo://voz", ({ payload }) => {
+  if (payload.state === "escuchando") setMic("on");
+  else if (payload.state === "pensando") setMic("wait");
+  else {
+    setMic("off");
+    if (payload.state === "error") toast(payload.text ?? "No te he entendido");
+    else if (payload.text) {
+      input.value = payload.text;
+      form.requestSubmit();
+    }
+  }
+});
+
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = input.value.trim();
@@ -272,6 +310,7 @@ function applyInit(init: Init): void {
   renderState(init.state);
   setChips(init);
   setLearning(init.learning);
+  mic.hidden = !init.can_talk;
   if (init.focus_input) input.focus();
 }
 

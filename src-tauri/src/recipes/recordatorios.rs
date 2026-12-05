@@ -39,6 +39,7 @@ struct Store {
 
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
 
+/// Cambia los recordatorios y los guarda.
 fn with<R>(app: &AppHandle, f: impl FnOnce(&mut Store) -> R) -> R {
     let path = files::data_file(app, "recordatorios.json");
     let mut guard = STORE.lock().unwrap();
@@ -48,13 +49,20 @@ fn with<R>(app: &AppHandle, f: impl FnOnce(&mut Store) -> R) -> R {
     r
 }
 
+/// Solo mira (no escribe en el disco).
+fn read<R>(app: &AppHandle, f: impl FnOnce(&Store) -> R) -> R {
+    let mut guard = STORE.lock().unwrap();
+    let store = guard.get_or_insert_with(|| files::load_json(files::data_file(app, "recordatorios.json").as_deref()));
+    f(store)
+}
+
 fn now() -> NaiveDateTime {
     chrono::Local::now().naive_local().with_nanosecond(0).unwrap_or_default()
 }
 
 /// Los pendientes, por orden de hora.
 pub fn upcoming(app: &AppHandle) -> Vec<Reminder> {
-    let mut v = with(app, |s| s.items.clone());
+    let mut v = read(app, |s| s.items.clone());
     v.sort_by_key(|r| r.at);
     v
 }
@@ -221,6 +229,9 @@ pub fn start(app: &AppHandle) {
         loop {
             tick.tick().await;
             let n = now();
+            if !read(&app, |s| s.items.iter().any(|r| r.at <= n)) {
+                continue;
+            }
             let due: Vec<Reminder> = with(&app, |s| {
                 let due: Vec<Reminder> = s.items.iter().filter(|r| r.at <= n).cloned().collect();
                 s.items.retain(|r| r.at > n);

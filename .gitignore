@@ -6,3 +6,5 @@ src-tauri/gen/
 .DS_Store
 src-tauri/binaries/llama/*
 !src-tauri/binaries/llama/.gitkeep
+src-tauri/binaries/whisper/*
+!src-tauri/binaries/whisper/.gitkeep

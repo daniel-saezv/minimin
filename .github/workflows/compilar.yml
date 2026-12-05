@@ -57,7 +57,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ${{ env.MINIMIN_MODEL_DIR }}
-          key: modelos-qwen3.5-0.8b-2b-q4km-granite97m
+          key: modelos-qwen3.5-0.8b-2b-q4km-granite97m-whispersmall
       - name: Descargar los modelos
         working-directory: src-tauri
         run: cargo test model::tests::downloads -- --ignored --nocapture
@@ -104,3 +104,14 @@ jobs:
       - name: SQLite de Windows (historial del navegador)
         working-directory: src-tauri
         run: cargo test historial
+      - name: Oír (whisper.cpp con una frase de la voz de Windows)
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          export MINIMIN_WHISPER_DIR="$PWD/binaries/whisper"
+          ls "$MINIMIN_WHISPER_DIR"
+          cargo test voz::tests -- --include-ignored --nocapture | tee voz.log
+          { echo '### Coma oye'; grep -E '^(VOZ|voces)' voz.log | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Gráfica del runner (elige cerebro)
+        working-directory: src-tauri
+        run: cargo test hardware -- --nocapture

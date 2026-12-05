@@ -40,6 +40,10 @@ impl Recipe for Pregunta {
                     Ok(()) => Outcome::Toast("Copiado".into()),
                     Err(e) => Outcome::Fail(e),
                 },
+                "speak" => match crate::voz::speak(&card.body) {
+                    Ok(()) => Outcome::Keep,
+                    Err(e) => Outcome::Fail(e),
+                },
                 _ => Outcome::Close,
             }
         })
@@ -141,7 +145,7 @@ pub async fn ask(app: AppHandle, question: String, fresh: Extra, active: Option<
             cards::update_saved(&app, id, |c| {
                 c.busy = false;
                 c.body = answer;
-                c.actions = vec![Action::main("ok", "Vale"), Action::other("copy", "Copiar")];
+                c.actions = vec![Action::main("ok", "Vale"), Action::other("copy", "Copiar"), Action::other("speak", "Leer en voz alta")];
             });
         }
         Err(e) => {

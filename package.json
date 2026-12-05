@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri",
-    "llama": "node scripts/fetch-llama.mjs"
+    "llama": "node scripts/fetch-llama.mjs",
+    "whisper": "node scripts/fetch-whisper.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0"
