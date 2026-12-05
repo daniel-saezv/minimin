@@ -11,6 +11,7 @@ Qué te deja hecho:
 - **Encuentra** (fase 3): archivos y webs por palabras o por significado.
 - **Escucha** (fase 4): háblale desde el Hilo; te lee las respuestas.
 - **Busca en internet** (fase 5) cuando la pregunta lo necesita, y te contesta citando las fuentes. También el tiempo.
+- **Ajustes** (fase 6): todo en una ventana, en palabras normales, guardado al momento.
 
 - La IA corre en tu equipo; sin cuentas, sin API keys y sin servidores propios. La red se usa para descargar los modelos, leer tu calendario si lo conectas y, si no lo desactivas, buscar en internet (solo sale la consulta).
 - Pensado para portátiles normales sin GPU dedicada.
@@ -27,7 +28,7 @@ npm install
 npm run tauri dev
 ```
 
-Cómo probar cada hito: [docs/hito-1.md](docs/hito-1.md) a [docs/hito-5.md](docs/hito-5.md). Desde el replanteamiento, cada fase tiene su guía: [fase 0](docs/fase-0.md), [fase 1](docs/fase-1.md), [fase 2](docs/fase-2.md), [fase 3](docs/fase-3.md), [fase 4](docs/fase-4.md) y [fase 5](docs/fase-5.md).
+Cómo probar cada hito: [docs/hito-1.md](docs/hito-1.md) a [docs/hito-5.md](docs/hito-5.md). Desde el replanteamiento, cada fase tiene su guía: [fase 0](docs/fase-0.md), [fase 1](docs/fase-1.md), [fase 2](docs/fase-2.md), [fase 3](docs/fase-3.md), [fase 4](docs/fase-4.md), [fase 5](docs/fase-5.md) y [fase 6](docs/fase-6.md).
 
 ## Modelos
 

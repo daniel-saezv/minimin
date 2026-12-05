@@ -47,6 +47,10 @@ impl Recipe for Dia {
         Some("Buenos días y cierre del día")
     }
 
+    fn hint(&self) -> &'static str {
+        "Lo que tienes hoy al empezar y cómo ha ido al acabar."
+    }
+
     fn act<'a>(&'a self, _app: &'a AppHandle, _card: &'a Card, _action: &'a str) -> BoxFuture<'a, Outcome> {
         Box::pin(async { Outcome::Close })
     }

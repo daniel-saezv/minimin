@@ -96,6 +96,10 @@ impl Recipe for Descargas {
         Some("Descargas y facturas")
     }
 
+    fn hint(&self) -> &'static str {
+        "Facturas archivadas con nombre claro; instaladores viejos y copias a la Papelera. Siempre te pregunto antes."
+    }
+
     fn act<'a>(&'a self, app: &'a AppHandle, card: &'a Card, action: &'a str) -> BoxFuture<'a, Outcome> {
         Box::pin(async move {
             match action {

@@ -33,6 +33,10 @@ impl Recipe for Capturas {
         Some("Capturas de pantalla")
     }
 
+    fn hint(&self) -> &'static str {
+        "El texto de cada captura, listo para copiar, y un nombre que dice de qué es."
+    }
+
     fn act<'a>(&'a self, _app: &'a AppHandle, card: &'a Card, action: &'a str) -> BoxFuture<'a, Outcome> {
         Box::pin(async move {
             let path = PathBuf::from(card.data["path"].as_str().unwrap_or_default());

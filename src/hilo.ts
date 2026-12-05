@@ -297,6 +297,7 @@ function close(): void {
   void invoke("hilo_close");
 }
 $<HTMLButtonElement>("close").addEventListener("click", close);
+$<HTMLButtonElement>("settings").addEventListener("click", () => void invoke("ajustes_open"));
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") close();
 });

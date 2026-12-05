@@ -331,7 +331,7 @@ pub fn note(app: &AppHandle, recipe: &str, text: String, undo: Option<Value>) {
 }
 
 /// «Ahora no». A la tercera seguida de la misma receta, Coma deja de avisar
-/// de eso y lo dice (se puede reactivar desde la bandeja).
+/// de eso y lo dice (se puede reactivar desde Ajustes).
 pub fn dismiss(app: &AppHandle, id: u64) {
     let mute = {
         let cards = app.state::<Cards>();
@@ -348,7 +348,7 @@ pub fn dismiss(app: &AppHandle, id: u64) {
         let label = recipes::get(&card.recipe).and_then(|r| r.label());
         let mute = mute.then_some(label).flatten().map(|l| (card.recipe.clone(), l));
         if let Some((recipe, label)) = &mute {
-            s.journal_add(recipe, format!("Dejo de avisarte de {}. Lo puedes reactivar en la bandeja, en Avisos.", label.to_lowercase()), None);
+            s.journal_add(recipe, format!("Dejo de avisarte de {}. Lo puedes volver a activar en Ajustes.", label.to_lowercase()), None);
         }
         s.save();
         emit(app, &s);
@@ -359,7 +359,7 @@ pub fn dismiss(app: &AppHandle, id: u64) {
         if !st.muted.contains(&recipe) {
             st.muted.push(recipe);
             settings::save(app, &st);
-            crate::tray::refresh_muted(app);
+            crate::ajustes::refresh(app);
         }
     }
 }
