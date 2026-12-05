@@ -62,6 +62,7 @@ pub async fn ask(app: AppHandle, question: String, fresh: Extra, active: Option<
     // nunca el modelo. Si dudan, la tarjeta ofrece «Buscar en internet».
     let mut offer = false;
     if crate::settings::load(&app).web {
+        pet_state(&app, "thinking");
         match super::internet::decide(&app, &question, &fresh).await {
             super::internet::Decision::Web(target) => return super::internet::ask(app, question, target).await,
             super::internet::Decision::Local { offer: o } => offer = o,

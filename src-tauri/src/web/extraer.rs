@@ -3,10 +3,11 @@
 //! (párrafos con frases), y se parte en trozos para elegir los que
 //! responden a la pregunta.
 
-/// Etiquetas cuyo contenido nunca es el texto de la página.
+/// Etiquetas cuyo contenido nunca es el texto de la página. `<form>` no:
+/// muchas webs (las de la Administración, por ejemplo) van enteras dentro de uno.
 const SKIP: &[&str] = &[
-    "script", "style", "noscript", "svg", "nav", "header", "footer", "aside", "form", "template", "iframe", "button", "select", "figure",
-    "dialog", "menu",
+    "script", "style", "noscript", "svg", "nav", "header", "footer", "aside", "template", "iframe", "button", "select", "figure", "dialog",
+    "menu", "textarea",
 ];
 /// Etiquetas que separan bloques de texto.
 const BLOCK: &[&str] = &[

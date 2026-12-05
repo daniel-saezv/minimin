@@ -66,7 +66,7 @@ pub enum Decision {
 }
 
 /// Preguntas sobre lo copiado que piden mirarlo fuera.
-const ABOUT_IT: &[&str] = &["que es", "quien es", "que significa", "esto", "eso", "busca", "buscalo", "de que va", "que dice", "resume", "resumelo", "resumeme"];
+const ABOUT_IT: &[&str] = &["que es", "quien es", "que significa", "busca", "buscalo", "de que va", "que dice", "resume", "resumelo", "resumeme", "resumemelo"];
 
 /// Decide con reglas y, si dudan, con el buscador de significado.
 pub async fn decide(app: &AppHandle, question: &str, extra: &Extra) -> Decision {
@@ -208,7 +208,7 @@ async fn run(app: &AppHandle, id: u64, question: &str, target: Target) {
         });
         return;
     };
-    status(app, id, format!("Leyendo {}", sources.iter().map(|s| s.site.as_str()).collect::<Vec<_>>().join(", ")));
+    status(app, id, format!("Resumiendo lo que dicen {}", sources.iter().map(|s| s.site.as_str()).collect::<Vec<_>>().join(", ")));
     cards::update(app, id, |c| c.brain = llm.label.into());
     let now = chrono::Local::now().naive_local();
     let msgs = vec![Turn::system(crate::memory::system_prompt(app, SYSTEM_PROMPT)), Turn::user(web::compose(&sources, question, now))];

@@ -26,7 +26,12 @@ const ASKS: &[&str] = &[
     "llueve",
     "va a nevar",
     "nevara",
-    "temperatura",
+    "temperatura en ",
+    "temperatura hoy",
+    "temperatura mañana",
+    "temperatura hace",
+    "temperatura hara",
+    "temperatura va a hacer",
     "pronostico",
     "prevision del tiempo",
     "el clima",
@@ -43,7 +48,7 @@ const ASKS: &[&str] = &[
 ];
 
 /// No son el tiempo aunque lo parezcan.
-const NOT: &[&str] = &["cuanto tiempo", "tiempo libre", "a tiempo", "tiempo de coccion", "mucho tiempo", "poco tiempo", "temperatura del horno", "temperatura de coccion"];
+const NOT: &[&str] = &["por que llueve", "por que hace", "cuanto tiempo", "tiempo libre", "a tiempo", "tiempo de coccion", "mucho tiempo", "poco tiempo", "temperatura del horno", "temperatura de coccion"];
 
 pub fn asks_weather(text: &str) -> bool {
     let f = format!("{} ", fold(text));
@@ -323,7 +328,7 @@ mod tests {
         for q in ["¿Qué tiempo hace?", "¿va a llover mañana en Bilbao?", "el tiempo en Sevilla", "temperatura en Madrid ahora", "¿Necesito paraguas hoy?", "qué tiempo hará el sábado"] {
             assert!(asks_weather(q), "{q}");
         }
-        for q in ["¿Cuánto tiempo se tarda en ir a Toledo?", "no tengo tiempo libre", "temperatura del horno para un bizcocho", "¿Qué es el clima mediterráneo?x"] {
+        for q in ["¿Cuánto tiempo se tarda en ir a Toledo?", "no tengo tiempo libre", "temperatura del horno para un bizcocho", "¿A qué temperatura se hace el pollo?", "¿Por qué llueve más en el norte?", "¿Qué es el clima mediterráneo?x"] {
             assert!(!asks_weather(q) || q.contains("clima"), "{q}");
         }
     }
