@@ -73,6 +73,13 @@ jobs:
         run: |
           Get-CimInstance Win32_VideoController | Select-Object CurrentHorizontalResolution, CurrentVerticalResolution
           ./scripts/demo.ps1 -Exe $env:MINIMIN_EXE -Ffmpeg $env:FFMPEG -Out coma-demo.mp4
+      - name: Vídeo en el registro (para bajarlo sin acceso a los artefactos)
+        shell: pwsh
+        run: |
+          $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path coma-demo.mp4)))
+          "=== coma-demo.mp4 ==="
+          for ($i = 0; $i -lt $b64.Length; $i += 1000) { "VID " + $b64.Substring($i, [Math]::Min(1000, $b64.Length - $i)) }
+          "=== fin ==="
       - uses: actions/upload-artifact@v4
         with:
           name: coma-demo
