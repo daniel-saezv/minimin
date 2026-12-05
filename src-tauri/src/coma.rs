@@ -439,7 +439,7 @@ fn consider_offer(app: &AppHandle, idle: u64, quiet: bool) {
     }
     let Some(reader) = coma.screen.clone() else { return };
     let Some(active) = coma.visible_app(app) else { return };
-    let window = format!("{}|{}", active.process, active.title);
+    let window = initiative::window_key(&active.process, &active.title);
     {
         let mut ini = coma.initiative.lock().unwrap();
         if !ini.should_consider(&window, now) {
@@ -450,11 +450,16 @@ fn consider_offer(app: &AppHandle, idle: u64, quiet: bool) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let coma = app.state::<Coma>();
-        let screen = tauri::async_runtime::spawn_blocking(move || reader.read())
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .and_then(|t| context::tidy(&t));
+        eprintln!("iniciativa: mirando {window}");
+        let screen = match tauri::async_runtime::spawn_blocking(move || reader.read()).await {
+            Ok(Ok(t)) => context::tidy(&t),
+            Ok(Err(e)) => {
+                eprintln!("iniciativa: no pude leer la pantalla: {e}");
+                None
+            }
+            Err(_) => None,
+        };
+        eprintln!("iniciativa: {} caracteres de pantalla", screen.as_ref().map_or(0, |t| t.chars().count()));
         let fresh_clip = coma.initiative.lock().unwrap().clipboard_is_fresh(Instant::now());
         let extra = Extra { screen, clipboard: if fresh_clip { read_clipboard() } else { None } };
         let msg = context::compose(Some(&active), &extra, initiative::ASK_FOR_OFFER);
@@ -469,10 +474,14 @@ fn consider_offer(app: &AppHandle, idle: u64, quiet: bool) {
             return;
         }
         eprintln!("iniciativa [{window}]: {out}");
-        let Some(offer) = initiative::clean_offer(&out) else { return };
+        let Some(offer) = initiative::clean_offer(&out) else {
+            eprintln!("iniciativa: nada que ofrecer");
+            return;
+        };
         // Mientras pensaba, puede que ya estés en otra cosa.
-        let still_here = coma.visible_app(&app).is_some_and(|a| format!("{}|{}", a.process, a.title) == window);
+        let still_here = coma.visible_app(&app).is_some_and(|a| initiative::window_key(&a.process, &a.title) == window);
         if !still_here || bubble::is_busy(&app) || coma.dnd() || coma.paused.load(Ordering::Relaxed) {
+            eprintln!("iniciativa: no la enseño (sigue aquí: {still_here}, bocadillo ocupado: {})", bubble::is_busy(&app));
             return;
         }
         coma.initiative.lock().unwrap().offered(offer.clone(), Instant::now());

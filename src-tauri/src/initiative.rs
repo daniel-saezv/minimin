@@ -8,7 +8,10 @@
 use std::time::{Duration, Instant};
 
 /// Tiempo en la misma ventana antes de mirarla: que no salte al cambiar de app.
-pub const SETTLE: Duration = Duration::from_secs(40);
+pub const SETTLE: Duration = Duration::from_secs(20);
+/// Tras pensar sobre una ventana, vuelve a mirarla pasado este rato si
+/// sigues en ella (lo que hay dentro habrá cambiado).
+pub const RECONSIDER: Duration = Duration::from_secs(3 * 60);
 /// Espera mínima entre dos propuestas.
 pub const COOLDOWN: Duration = Duration::from_secs(4 * 60);
 /// Tope de espera tras varios «Ahora no».
@@ -21,16 +24,17 @@ pub const CLIPBOARD_FRESH: Duration = Duration::from_secs(5 * 60);
 pub const OFFER_TTL_MS: u64 = 25_000;
 
 /// Lo que se pide al modelo para decidir si ofrece algo.
-pub const ASK_FOR_OFFER: &str = "Esto es lo que estoy haciendo ahora mismo. Si ves algo \
-concreto en lo que puedas echarme una mano, ofrécemelo en una sola frase corta, como lo \
-diría un compañero que pasa por al lado, sin hacerlo todavía. Si no hay nada útil que \
-ofrecer, responde solo: NADA";
+pub const ASK_FOR_OFFER: &str = "Arriba tienes lo que estoy haciendo ahora mismo. \
+Ofréceme una cosa concreta que puedas hacer por mí con eso (resumirlo, explicarlo, \
+redactar una respuesta, revisarlo, darme una idea…), en una sola pregunta corta, como \
+lo haría un compañero que pasa por al lado. No lo hagas todavía, solo ofrécelo. Si de \
+verdad no hay nada útil, escribe solo NADA.";
 
 pub struct Initiative {
     /// Ventana que se está mirando (proceso + título) y desde cuándo.
     seen: Option<(String, Instant)>,
-    /// La última ventana sobre la que ya pensó: no vuelve a pensar en ella.
-    considered: Option<String>,
+    /// La última ventana sobre la que ya pensó, y cuándo.
+    considered: Option<(String, Instant)>,
     last_offer: Option<Instant>,
     cooldown: Duration,
     /// Pensando una propuesta ahora mismo.
@@ -60,10 +64,11 @@ impl Initiative {
         }
         let settled = self.seen.as_ref().is_some_and(|(_, t)| now.duration_since(*t) >= SETTLE);
         let rested = self.last_offer.is_none_or(|t| now.duration_since(t) >= self.cooldown);
-        if self.busy || !settled || !rested || self.considered.as_deref() == Some(window) {
+        let recent = self.considered.as_ref().is_some_and(|(w, t)| w == window && now.duration_since(*t) < RECONSIDER);
+        if self.busy || !settled || !rested || recent {
             return false;
         }
-        self.considered = Some(window.to_string());
+        self.considered = Some((window.to_string(), now));
         true
     }
 
@@ -101,6 +106,17 @@ impl Initiative {
     }
 }
 
+/// Identifica una ventana sin los contadores que cambian solos en el
+/// título, como «(3) Inicio / X».
+pub fn window_key(process: &str, title: &str) -> String {
+    let t = title.trim_start();
+    let t = match t.strip_prefix('(').and_then(|r| r.split_once(") ")) {
+        Some((n, rest)) if n.chars().all(|c| c.is_ascii_digit() || c == '+') => rest,
+        _ => t,
+    };
+    format!("{process}|{t}")
+}
+
 /// Limpia la respuesta del modelo: `None` si no tiene nada que ofrecer.
 pub fn clean_offer(raw: &str) -> Option<String> {
     let text = raw.trim().trim_matches(|c| c == '"' || c == '«' || c == '»').trim();
@@ -120,9 +136,11 @@ mod tests {
         let mut i = Initiative::default();
         let t = Instant::now();
         assert!(!i.should_consider("a", t));
-        assert!(!i.should_consider("a", t + Duration::from_secs(20)));
+        assert!(!i.should_consider("a", t + SETTLE / 2));
         assert!(i.should_consider("a", t + SETTLE));
         assert!(!i.should_consider("a", t + SETTLE * 2));
+        // Si sigue en ella, vuelve a mirarla al rato.
+        assert!(i.should_consider("a", t + SETTLE + RECONSIDER));
         // Otra ventana: vuelve a esperar a que se asiente.
         assert!(!i.should_consider("b", t + SETTLE * 2));
     }
@@ -136,6 +154,12 @@ mod tests {
         i.should_consider("b", t);
         assert!(!i.should_consider("b", t + COOLDOWN + SETTLE));
         assert!(i.should_consider("b", t + COOLDOWN * 2));
+    }
+
+    #[test]
+    fn counters_in_the_title_do_not_count() {
+        assert_eq!(window_key("brave.exe", "(2) Inicio / X"), window_key("brave.exe", "(15) Inicio / X"));
+        assert_eq!(window_key("code.exe", "(borrador) notas"), "code.exe|(borrador) notas");
     }
 
     #[test]
