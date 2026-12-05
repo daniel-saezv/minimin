@@ -6,6 +6,7 @@ mod coma;
 mod context;
 mod hardware;
 mod hilo;
+mod historial;
 mod memory;
 mod model;
 mod placement;
@@ -69,6 +70,7 @@ pub fn run() {
                 model_dir: &model_dir,
                 filler,
                 writer,
+                embed: &model::EMBED,
                 context: profile.context(),
                 gpu: !s.cpu_only,
             });

@@ -78,7 +78,7 @@ impl Coma {
 
     /// Porcentaje de descarga si aún no sabe escribir (ningún modelo listo).
     pub fn learning(&self) -> Option<u8> {
-        if self.needed.iter().any(|m| self.status(m) == ModelStatus::Ready) {
+        if self.needed.iter().any(|m| m.id != model::EMBED.id && self.status(m) == ModelStatus::Ready) {
             return None;
         }
         self.needed.iter().find_map(|m| match self.status(m) {

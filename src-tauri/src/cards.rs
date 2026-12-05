@@ -52,6 +52,9 @@ pub struct Card {
     /// Detalle en líneas cortas (archivos, eventos…). Se enseñan todas.
     #[serde(default)]
     pub lines: Vec<String>,
+    /// Acción al tocar cada línea (mismo orden que `lines`), si la hay.
+    #[serde(default)]
+    pub line_actions: Vec<String>,
     #[serde(default)]
     pub actions: Vec<Action>,
     #[serde(default)]

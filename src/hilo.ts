@@ -13,6 +13,7 @@ type Card = {
   title: string;
   body: string;
   lines: string[];
+  line_actions: string[];
   actions: Action[];
   created: number;
   busy: boolean;
@@ -120,7 +121,18 @@ function renderCard(c: Card): HTMLElement {
   else if (c.busy) art.append(el("p", "body dots", "Pensando"));
   if (c.lines.length) {
     const ul = el("ul", "lines");
-    for (const l of c.lines) ul.append(el("li", "", l));
+    c.lines.forEach((l, i) => {
+      const action = c.line_actions?.[i];
+      if (!action || c.busy) {
+        ul.append(el("li", "", l));
+        return;
+      }
+      const li = el("li", "tap");
+      const b = el("button", "line", l);
+      b.addEventListener("click", () => act(c.id, action));
+      li.append(b);
+      ul.append(li);
+    });
     art.append(ul);
   }
   if (c.actions.length && !c.busy) {

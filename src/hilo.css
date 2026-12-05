@@ -217,6 +217,24 @@ h3 {
 .lines li {
   margin: 2px 0;
 }
+.lines li.tap {
+  list-style: none;
+  margin-left: -16px;
+}
+.lines button.line {
+  all: unset;
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--ink);
+}
+.lines button.line:hover,
+.lines button.line:focus-visible {
+  background: var(--soft);
+}
 .actions {
   display: flex;
   flex-wrap: wrap;

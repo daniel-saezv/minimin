@@ -36,6 +36,27 @@ const REMIND: &[&str] = &[
     "recordatorio:",
     "recordatorio",
 ];
+const FIND: &[&str] = &[
+    "dónde está",
+    "donde esta",
+    "dónde están",
+    "donde estan",
+    "dónde estaba",
+    "donde estaba",
+    "dónde guardé",
+    "donde guarde",
+    "dónde tengo",
+    "donde tengo",
+    "dónde dejé",
+    "donde deje",
+    "búscame",
+    "buscame",
+    "busca",
+    "encuéntrame",
+    "encuentrame",
+    "encuentra",
+    "abre",
+];
 const CALENDAR: &[&str] = &["conecta mi calendario", "conecta el calendario", "añade mi calendario", "mi calendario es", "calendario:"];
 
 /// `true` si alguna receta se ha hecho cargo.
@@ -62,6 +83,11 @@ pub async fn route(app: &AppHandle, text: &str) -> bool {
     }
     if let Some(what) = after(text, REMIND).filter(|w| w.chars().count() > 2) {
         crate::recipes::recordatorios::from_text(app, what);
+        return true;
+    }
+    let q = text.trim().trim_start_matches('¿');
+    if let Some(what) = after(q, FIND).map(|w| w.trim_end_matches(['?', '.', '!']).trim()).filter(|w| w.chars().count() > 2) {
+        tauri::async_runtime::spawn(crate::recipes::buscar::find(app.clone(), what.to_string()));
         return true;
     }
     if ["que tengo hoy", "mi dia", "agenda de hoy", "mi agenda", "buenos dias", "que hay hoy"].iter().any(|k| f == *k || f.starts_with(&format!("{k} "))) {
@@ -99,6 +125,8 @@ mod tests {
         assert_eq!(after("Olvida lo de Luis", FORGET), Some("Luis"));
         assert_eq!(after("Recuérdame llamar al taller el martes", REMIND), Some("llamar al taller el martes"));
         assert_eq!(after("ponme un recordatorio para mañana a las 9: pagar", REMIND), Some("mañana a las 9: pagar"));
+        assert_eq!(after("dónde está el contrato del piso", FIND), Some("el contrato del piso"));
+        assert_eq!(after("busca aquella web de hipotecas", FIND), Some("aquella web de hipotecas"));
         assert_eq!(after("conecta mi calendario webcal://x.com/a.ics", CALENDAR), Some("webcal://x.com/a.ics"));
     }
 }

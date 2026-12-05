@@ -58,6 +58,16 @@ impl Recipe for Calendario {
                         Err(e) => Outcome::Fail(e),
                     }
                 }
+                a if a.starts_with("file:") => {
+                    let i: usize = a[5..].parse().unwrap_or(0);
+                    match card.data["files"].get(i).and_then(|f| f.as_str()) {
+                        Some(f) => match files::open(f) {
+                            Ok(()) => Outcome::Keep,
+                            Err(e) => Outcome::Fail(e),
+                        },
+                        None => Outcome::Keep,
+                    }
+                }
                 "disconnect" => {
                     let mut s = settings::load(app);
                     s.calendars.clear();
@@ -203,6 +213,14 @@ fn heads_up(app: &AppHandle) {
         actions.push(Action::other("ok", "Vale"));
         let mut lines = vec![format!("{}–{}", e.start.format("%-H:%M"), e.end.format("%-H:%M"))];
         lines.extend(e.location.clone());
+        // Archivos que parecen de esta reunión, a un toque.
+        let related: Vec<String> = super::buscar::index().map(|ix| ix.related(&e.title).into_iter().map(|d| d.target.clone()).collect()).unwrap_or_default();
+        let mut line_actions = vec![String::new(); lines.len()];
+        for (i, path) in related.iter().enumerate() {
+            let name = std::path::Path::new(path).file_name().unwrap_or_default().to_string_lossy().into_owned();
+            lines.push(format!("Para la reunión: {name}"));
+            line_actions.push(format!("file:{i}"));
+        }
         cards::push(
             app,
             Card {
@@ -211,9 +229,10 @@ fn heads_up(app: &AppHandle) {
                 brain: "reglas".into(),
                 title: if left <= 1 { format!("Ya empieza: {}", e.title) } else { format!("En {left} min: {}", e.title) },
                 lines,
+                line_actions,
                 actions,
                 key,
-                data: json!({ "title": e.title, "link": e.link, "location": e.location }),
+                data: json!({ "title": e.title, "link": e.link, "location": e.location, "files": related }),
                 expires: Some(cards::now() + (e.end - now).num_seconds().max(600)),
                 urgent: true,
                 ..Default::default()
