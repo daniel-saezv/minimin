@@ -16,6 +16,9 @@ mod sensors;
 mod settings;
 mod shortcut;
 mod text;
+mod fechas;
+mod files;
+mod facturas;
 mod tray;
 
 use tauri::Manager;

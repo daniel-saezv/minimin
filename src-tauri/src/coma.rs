@@ -160,7 +160,9 @@ pub async fn bubble_choice(app: AppHandle, id: String) {
 
 /// Tras las tres preguntas (o al arrancar si ya se hicieron): cada receta
 /// empieza a mirar lo suyo.
-pub fn after_welcome(_app: &AppHandle) {}
+pub fn after_welcome(app: &AppHandle) {
+    recipes::start_watchers(app);
+}
 
 /// Descarga en orden lo que falta: primero el modelo pequeño, que da
 /// servicio antes; luego el que redacta, sin barra ni avisos.

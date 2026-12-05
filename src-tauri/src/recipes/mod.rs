@@ -4,7 +4,10 @@
 //! cada botón de su tarjeta. El modelo nunca decide qué hacer.
 
 pub mod bienvenida;
+pub mod capturas;
+pub mod descargas;
 pub mod memoria;
+pub mod portapapeles;
 pub mod pregunta;
 
 use serde_json::Value;
@@ -48,7 +51,21 @@ pub trait Recipe: Send + Sync {
     }
 }
 
-static ALL: &[&dyn Recipe] = &[&bienvenida::Bienvenida, &pregunta::Pregunta, &memoria::Memoria];
+static ALL: &[&dyn Recipe] = &[
+    &bienvenida::Bienvenida,
+    &pregunta::Pregunta,
+    &memoria::Memoria,
+    &descargas::Descargas,
+    &capturas::Capturas,
+    &portapapeles::Portapapeles,
+];
+
+/// Tras la bienvenida: cada receta con vigilante empieza a mirar lo suyo.
+pub fn start_watchers(app: &AppHandle) {
+    descargas::start(app);
+    capturas::start(app);
+    portapapeles::start(app);
+}
 
 pub fn all() -> &'static [&'static dyn Recipe] {
     ALL

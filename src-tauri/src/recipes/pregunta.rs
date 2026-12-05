@@ -36,9 +36,9 @@ impl Recipe for Pregunta {
     fn act<'a>(&'a self, _app: &'a AppHandle, card: &'a Card, action: &'a str) -> BoxFuture<'a, Outcome> {
         Box::pin(async move {
             match action {
-                "copy" => match arboard::Clipboard::new().and_then(|mut c| c.set_text(card.body.clone())) {
+                "copy" => match super::portapapeles::copy(&card.body) {
                     Ok(()) => Outcome::Toast("Copiado".into()),
-                    Err(_) => Outcome::Fail("No he podido copiarlo.".into()),
+                    Err(e) => Outcome::Fail(e),
                 },
                 _ => Outcome::Close,
             }
