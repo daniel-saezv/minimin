@@ -24,9 +24,54 @@ pub fn after<'a>(text: &'a str, prefixes: &[&str]) -> Option<&'a str> {
 const REMEMBER: &[&str] = &["acuérdate de que", "acuerdate de que", "recuerda que", "apunta que", "ten en cuenta que", "que sepas que"];
 const FORGET: &[&str] = &["olvida que", "olvídate de que", "olvidate de que", "olvida lo de", "olvídate de", "olvida"];
 
+const REMIND: &[&str] = &[
+    "recuérdame",
+    "recuerdame",
+    "avísame",
+    "avisame",
+    "ponme un recordatorio para",
+    "ponme un recordatorio",
+    "pon un recordatorio para",
+    "pon un recordatorio",
+    "recordatorio:",
+    "recordatorio",
+];
+const CALENDAR: &[&str] = &["conecta mi calendario", "conecta el calendario", "añade mi calendario", "mi calendario es", "calendario:"];
+
 /// `true` si alguna receta se ha hecho cargo.
 pub async fn route(app: &AppHandle, text: &str) -> bool {
     let f = fold(text);
+    let f = f.trim().trim_start_matches('¿').trim_end_matches(['?', '.', '!']).trim().to_string();
+    // Una dirección de calendario pegada tal cual, o «conecta mi calendario …».
+    let pasted = text.trim().starts_with("webcal://") || (text.trim().starts_with("https://") && f.contains(".ics"));
+    if let Some(url) = after(text, CALENDAR).filter(|u| u.contains("://")).or(pasted.then_some(text.trim())) {
+        let (app, url) = (app.clone(), url.to_string());
+        tauri::async_runtime::spawn(crate::recipes::calendario::connect_from_hilo(app, url));
+        return true;
+    }
+    if f.contains("desconecta") && f.contains("calendario") {
+        let mut s = crate::settings::load(app);
+        s.calendars.clear();
+        crate::settings::save(app, &s);
+        crate::cards::note(app, "calendario", "Desconecté tu calendario.".into(), None);
+        return true;
+    }
+    if f.contains("recordatorios") && (f.contains("que") || f.contains("mis") || f.contains("tengo")) {
+        crate::recipes::recordatorios::list(app);
+        return true;
+    }
+    if let Some(what) = after(text, REMIND).filter(|w| w.chars().count() > 2) {
+        crate::recipes::recordatorios::from_text(app, what);
+        return true;
+    }
+    if ["que tengo hoy", "mi dia", "agenda de hoy", "mi agenda", "buenos dias", "que hay hoy"].iter().any(|k| f == *k || f.starts_with(&format!("{k} "))) {
+        crate::recipes::dia::morning(app, true);
+        return true;
+    }
+    if ["resumen del dia", "cierre del dia", "como ha ido el dia", "que he hecho hoy"].iter().any(|k| f.contains(k)) {
+        crate::recipes::dia::evening_now(app);
+        return true;
+    }
     if f.contains("que sabes de mi") || f.contains("que recuerdas de mi") || f.contains("que tienes apuntado") {
         crate::recipes::memoria::list(app);
         return true;
@@ -52,5 +97,8 @@ mod tests {
         assert_eq!(after("acuerdate de que   Ana come sin gluten", REMEMBER), Some("Ana come sin gluten"));
         assert_eq!(after("¿Qué hora es?", REMEMBER), None);
         assert_eq!(after("Olvida lo de Luis", FORGET), Some("Luis"));
+        assert_eq!(after("Recuérdame llamar al taller el martes", REMIND), Some("llamar al taller el martes"));
+        assert_eq!(after("ponme un recordatorio para mañana a las 9: pagar", REMIND), Some("mañana a las 9: pagar"));
+        assert_eq!(after("conecta mi calendario webcal://x.com/a.ics", CALENDAR), Some("webcal://x.com/a.ics"));
     }
 }

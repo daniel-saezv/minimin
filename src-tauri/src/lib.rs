@@ -19,6 +19,7 @@ mod text;
 mod fechas;
 mod files;
 mod facturas;
+mod ical;
 mod tray;
 
 use tauri::Manager;

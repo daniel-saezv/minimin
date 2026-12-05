@@ -60,6 +60,21 @@ pub fn herald(app: &AppHandle, text: impl Into<String>) {
     show(app, Content { text, ttl_ms: Some(ttl), opens_hilo: true, ..Default::default() });
 }
 
+/// Para lo que no puede esperar (un recordatorio): solo calla con Coma en
+/// pausa o una app a pantalla completa; el «No molestar» no lo para.
+pub fn herald_urgent(app: &AppHandle, text: impl Into<String>) {
+    let coma = app.state::<crate::coma::Coma>();
+    if crate::hilo::is_open(app)
+        || coma.paused.load(std::sync::atomic::Ordering::Relaxed)
+        || coma.hidden_for_fullscreen.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        return;
+    }
+    let text = text.into();
+    let ttl = reading_time_ms(&text).max(15000);
+    show(app, Content { text, ttl_ms: Some(ttl), opens_hilo: true, ..Default::default() });
+}
+
 pub fn is_busy(app: &AppHandle) -> bool {
     let state = app.state::<BubbleState>();
     let c = state.0.lock().unwrap();
