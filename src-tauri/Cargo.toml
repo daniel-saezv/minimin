@@ -17,7 +17,7 @@ tauri = { version = "2.13.0", features = ["tray-icon", "macos-private-api"] }
 tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-global-shortcut = "2.4.1"
-chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # TLS del sistema (SChannel en Windows): no añade una pila TLS propia al binario.
@@ -25,25 +25,32 @@ reqwest = { version = "0.13.5", default-features = false, features = ["stream", 
 futures-util = "0.3.34"
 sha2 = "0.11.3"
 tokio = { version = "1.54.1", features = ["fs", "io-util", "time", "sync"] }
+# Expresiones regulares pequeñas (sin tablas Unicode enormes): importes,
+# fechas, direcciones e IBAN.
+regex-lite = "0.1.9"
 # Solo texto: sin soporte de imágenes, que arrastra un decodificador entero.
 arboard = { version = "3.7.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101.0", features = [
+  "Data_Pdf",
   "Foundation",
   "Graphics_Imaging",
   "Media_Ocr",
+  "Storage",
   "Storage_Streams",
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_Security",
   "Win32_Storage_FileSystem",
   "Win32_Storage_Xps",
+  "Win32_System_DataExchange",
   "Win32_System_JobObjects",
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
   "Win32_UI_Accessibility",
   "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
 

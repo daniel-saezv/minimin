@@ -3,6 +3,8 @@
 //! amable) y Coma sigue funcionando sin ese dato.
 
 #[cfg(windows)]
+mod docs_windows;
+#[cfg(windows)]
 mod foreground_windows;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -44,6 +46,29 @@ pub trait ForegroundSensor: Send + Sync {
 /// desde un hilo aparte.
 pub trait ScreenReader: Send + Sync {
     fn read(&self) -> Result<String, String>;
+}
+
+/// Lee el texto de un PDF (primera página) o de una imagen. Lento: desde
+/// un hilo aparte.
+pub trait DocReader: Send + Sync {
+    fn read_file(&self, path: &std::path::Path) -> Result<String, String>;
+}
+
+/// `None` si esta plataforma todavía no sabe leer documentos.
+pub fn doc_reader() -> Option<Box<dyn DocReader>> {
+    #[cfg(windows)]
+    return Some(Box::new(docs_windows::WindowsDocs));
+    #[cfg(not(windows))]
+    return None;
+}
+
+/// Un número que cambia cada vez que algo se copia. Consultarlo no cuesta
+/// nada; el texto solo se lee cuando cambia. `None` donde no hay.
+pub fn clipboard_sequence() -> Option<u32> {
+    #[cfg(windows)]
+    return Some(unsafe { ::windows::Win32::System::DataExchange::GetClipboardSequenceNumber() });
+    #[cfg(not(windows))]
+    return None;
 }
 
 pub fn idle_sensor() -> Box<dyn IdleSensor> {

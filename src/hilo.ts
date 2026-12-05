@@ -138,7 +138,7 @@ function renderCards(): void {
   if (!cards.length) {
     const empty = el("div", "empty");
     empty.append(
-      el("p", "", "Nada pendiente. Cuando tenga algo hecho, te aviso."),
+      el("p", "", "Nada pendiente. Mientras, miro tus Descargas, tus capturas y lo que copias, y te aviso cuando tenga algo hecho."),
       el("p", "hint", "Prueba a pedirme algo: «¿me ayudas con este correo?» o «acuérdate de que mi gestor es Luis»."),
     );
     list.replaceChildren(empty);

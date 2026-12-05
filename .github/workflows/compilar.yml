@@ -67,6 +67,12 @@ jobs:
         run: |
           cargo test sensors::ocr_windows::tests -- --ignored --nocapture | tee ocr.log
           { echo '### Coma lee la pantalla'; grep -E '^OCR' ocr.log | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Leer un PDF con el OCR de Windows
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          cargo test sensors::docs_windows::tests -- --ignored --nocapture | tee pdf.log
+          { echo '### Coma lee un PDF'; grep -E '^PDF' pdf.log | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Preguntar a Coma y medir tiempos
         working-directory: src-tauri
         shell: bash
@@ -75,3 +81,10 @@ jobs:
           { echo '### Dispositivos que ve llama.cpp'; ./binaries/llama/llama-server.exe --list-devices 2>&1 | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
           cargo test brain::tests -- --ignored --nocapture | tee cerebro.log
           { echo "### Coma con Qwen3.5 (CPU del runner de GitHub)"; grep -E '^(0.8B|2B|   total|carga|RAM)' cerebro.log | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Banco de facturas (reglas + modelo)
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          export MINIMIN_LLAMA_DIR="$PWD/binaries/llama"
+          cargo test facturas::tests -- --include-ignored --nocapture | tee facturas.log
+          { echo '### Facturas: qué acierta Coma'; grep -E '^(reglas:|EVAL|0.8B fallo|2B fallo)' facturas.log | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
