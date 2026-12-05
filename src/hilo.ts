@@ -18,6 +18,7 @@ type Card = {
   created: number;
   busy: boolean;
   error: string | null;
+  status: string | null;
   form: string | null;
 };
 type Entry = { id: number; time: number; recipe: string; text: string; undo: unknown; undone: boolean };
@@ -120,7 +121,7 @@ function renderCard(c: Card): HTMLElement {
     return art;
   }
   if (c.body) art.append(el("p", "body", c.body));
-  else if (c.busy) art.append(el("p", "body dots", "Pensando"));
+  else if (c.busy) art.append(el("p", "body dots", c.status ?? "Pensando"));
   if (c.lines.length) {
     const ul = el("ul", "lines");
     c.lines.forEach((l, i) => {
@@ -163,7 +164,7 @@ function renderCards(): void {
     const empty = el("div", "empty");
     empty.append(
       el("p", "", "Nada pendiente. Mientras, miro tus Descargas, tus capturas y lo que copias, y te aviso cuando tenga algo hecho."),
-      el("p", "hint", "Prueba: «recuérdame llamar al taller el martes a las 10», «¿qué tengo hoy?» o «acuérdate de que mi gestor es Luis»."),
+      el("p", "hint", "Prueba: «¿va a llover mañana en Bilbao?», «¿a qué hora abre el Prado?», «recuérdame llamar al taller el martes a las 10» o «acuérdate de que mi gestor es Luis»."),
     );
     list.replaceChildren(empty);
   } else {

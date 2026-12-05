@@ -30,11 +30,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     }
     let notice_refs: Vec<&dyn IsMenuItem<Wry>> = notices.iter().map(|n| n as &dyn IsMenuItem<Wry>).collect();
     let notices_menu = Submenu::with_items(app, "Avisos", true, &notice_refs)?;
+    let web = CheckMenuItem::with_id(app, "web", "Buscar en internet cuando haga falta", true, settings::load(app).web, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &sep1, &pause, &dnd, &sep2, &privacy, &notices_menu, &sep3, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &sep1, &pause, &dnd, &sep2, &privacy, &notices_menu, &web, &sep3, &quit])?;
 
     app.manage(Items {
         pause: Mutex::new(pause),
@@ -55,6 +56,11 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             "pause" => toggle(app),
             "dnd" => toggle_dnd(app),
             "privacy" => toggle_privacy(app),
+            "web" => {
+                let mut s = settings::load(app);
+                s.web = !s.web;
+                settings::save(app, &s);
+            }
             "quit" => app.exit(0),
             id => {
                 if let Some(r) = id.strip_prefix("notice:") {

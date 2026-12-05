@@ -35,6 +35,12 @@ pub struct Settings {
     /// que nunca mira (gestores de contraseñas, ventanas privadas).
     #[serde(default)]
     pub excluded_apps: Vec<String>,
+    /// Buscar en internet cuando hace falta (solo sale la consulta).
+    #[serde(default = "yes")]
+    pub web: bool,
+    /// Ciudad para el tiempo (buenos días y «¿va a llover?»).
+    #[serde(default)]
+    pub city: Option<String>,
     /// URL de un modelo distinto al de serie (opcional).
     #[serde(default)]
     pub model_url: Option<String>,
@@ -85,6 +91,7 @@ mod tests {
         let s = Settings::default();
         assert_eq!(s.day_start, 9);
         assert!(s.organize);
+        assert!(s.web, "buscar en internet viene activado");
         // Un ajuste de versiones anteriores (con "model") se sigue leyendo.
         let old: Settings = serde_json::from_str(r#"{"onboarded":true,"model":"2b"}"#).unwrap();
         assert!(old.onboarded);

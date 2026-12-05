@@ -110,7 +110,7 @@ pub fn morning(app: &AppHandle, asked: bool) {
         body.push_str(" Si escribes «conecta mi calendario» y su dirección iCal secreta, aquí verás también tus citas.");
     }
     cards::remove_where(app, |c| c.recipe == ID);
-    cards::push(
+    let id = cards::push(
         app,
         Card {
             recipe: ID.into(),
@@ -126,6 +126,15 @@ pub fn morning(app: &AppHandle, asked: bool) {
             ..Default::default()
         },
     );
+    // Con ciudad apuntada, el tiempo de hoy se añade en cuanto llega.
+    if let (Some(id), true) = (id, s.web && s.city.is_some()) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Some(line) = super::internet::today_line(&app).await {
+                cards::update_saved(&app, id, |c| c.body = format!("{line}\n\n{}", c.body));
+            }
+        });
+    }
 }
 
 fn evening(app: &AppHandle, day: &Today, asked: bool) {

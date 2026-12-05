@@ -57,6 +57,19 @@ const FIND: &[&str] = &[
     "encuentra",
     "abre",
 ];
+/// «Busca en internet…»: va antes que «busca…» (que mira tus archivos).
+const WEB: &[&str] = &[
+    "busca en internet",
+    "búscame en internet",
+    "buscame en internet",
+    "búscalo en internet",
+    "buscalo en internet",
+    "busca en google",
+    "busca en la web",
+    "mira en internet",
+    "googlea",
+    "investiga",
+];
 const CALENDAR: &[&str] = &["conecta mi calendario", "conecta el calendario", "añade mi calendario", "mi calendario es", "calendario:"];
 
 /// `true` si alguna receta se ha hecho cargo.
@@ -86,6 +99,16 @@ pub async fn route(app: &AppHandle, text: &str) -> bool {
         return true;
     }
     let q = text.trim().trim_start_matches('¿');
+    let web = crate::settings::load(app).web;
+    if let Some(what) = after(q, WEB).map(|w| w.trim_end_matches(['?', '.', '!']).trim()).filter(|w| w.chars().count() > 2) {
+        if web {
+            let target = crate::recipes::internet::Target::Search(what.to_string());
+            tauri::async_runtime::spawn(crate::recipes::internet::ask(app.clone(), text.trim().to_string(), target));
+        } else {
+            crate::cards::note(app, "internet", "No busco en internet: lo tienes desactivado en Ajustes.".into(), None);
+        }
+        return true;
+    }
     if let Some(what) = after(q, FIND).map(|w| w.trim_end_matches(['?', '.', '!']).trim()).filter(|w| w.chars().count() > 2) {
         tauri::async_runtime::spawn(crate::recipes::buscar::find(app.clone(), what.to_string()));
         return true;
@@ -110,6 +133,11 @@ pub async fn route(app: &AppHandle, text: &str) -> bool {
         crate::recipes::memoria::forgot(app, what);
         return true;
     }
+    // El tiempo: con números de Open-Meteo y reglas, sin modelo.
+    if web && crate::web::tiempo::asks_weather(text) {
+        tauri::async_runtime::spawn(crate::recipes::internet::weather(app.clone(), text.to_string()));
+        return true;
+    }
     false
 }
 
@@ -127,6 +155,7 @@ mod tests {
         assert_eq!(after("ponme un recordatorio para mañana a las 9: pagar", REMIND), Some("mañana a las 9: pagar"));
         assert_eq!(after("dónde está el contrato del piso", FIND), Some("el contrato del piso"));
         assert_eq!(after("busca aquella web de hipotecas", FIND), Some("aquella web de hipotecas"));
+        assert_eq!(after("Búscame en internet el horario del Prado", WEB), Some("el horario del Prado"));
         assert_eq!(after("conecta mi calendario webcal://x.com/a.ics", CALENDAR), Some("webcal://x.com/a.ics"));
     }
 }
